@@ -54,7 +54,13 @@ class StorageManager(
                 if (!localFile.exists() || localFile.length() <= 0L) return false
             } else {
                 val documentFile = DocumentFile.fromSingleUri(context, file.uri)
-                if (documentFile == null || !documentFile.exists() || documentFile.length() != file.size) {
+                if (documentFile == null || !documentFile.exists()) {
+                    return false
+                }
+                // For comic manifests (pages.json), file.size holds total bytes across all pages + manifest.
+                val isComicManifest = file.fileName.equals("pages.json", ignoreCase = true)
+                val sizeOk = if (isComicManifest) documentFile.length() > 0L else documentFile.length() == file.size
+                if (!sizeOk) {
                     return false
                 }
             }
@@ -63,9 +69,9 @@ class StorageManager(
         return true
     }
 
-    private fun ensureNoMedia(documentFile: DocumentFile) {
+    fun ensureNoMedia(documentFile: DocumentFile) {
         if (documentFile.findFile(NOMEDIA_FILE) == null) {
-            documentFile.createFile("", NOMEDIA_FILE)
+            runCatching { documentFile.createFile("", NOMEDIA_FILE) }
         }
     }
 

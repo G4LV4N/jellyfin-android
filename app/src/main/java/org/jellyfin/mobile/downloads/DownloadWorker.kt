@@ -17,6 +17,7 @@ import kotlinx.coroutines.guava.await
 import org.jellyfin.mobile.app.AppPreferences
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
+import timber.log.Timber
 import java.io.IOException
 
 class DownloadWorker(
@@ -74,9 +75,11 @@ class DownloadWorker(
             Result.success()
         } catch (e: CancellationException) {
             throw e
-        } catch (_: IOException) {
+        } catch (e: IOException) {
+            Timber.w(e, "DownloadWorker retrying after IO error")
             Result.retry()
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Timber.e(e, "DownloadWorker failed")
             Result.failure()
         }
     }

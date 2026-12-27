@@ -237,6 +237,13 @@ fun DownloadItem(
                     overflow = TextOverflow.Ellipsis,
                     maxLines = 1,
                 )
+            } else if (download.status == DownloadStatus.ERROR) {
+                Text(
+                    text = "Failed — tap to retry",
+                    color = MaterialTheme.colors.error,
+                    overflow = TextOverflow.Ellipsis,
+                    maxLines = 1,
+                )
             } else {
                 Text(
                     text = stringResource(R.string.download_incomplete),

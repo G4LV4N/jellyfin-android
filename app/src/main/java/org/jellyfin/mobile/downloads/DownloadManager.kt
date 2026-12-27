@@ -120,10 +120,11 @@ class DownloadManager(
         if (deleteFiles) {
             if (OfflineBookHelper.isOfflineBookItem(download.item)) {
                 offlineBookStorage.deleteItemFiles(download.itemId)
-            } else {
-                val storageLocation = storageManager.getStorageLocation()
-                storageLocation?.findFile(download.path)?.delete()
             }
+            val storageLocation = storageManager.getStorageLocation()
+            val folderName = OfflineBookHelper.sanitizeFileName(download.path, download.itemId.toString())
+            storageLocation?.findFile(download.path)?.delete()
+                ?: storageLocation?.findFile(folderName)?.delete()
         }
     }
 

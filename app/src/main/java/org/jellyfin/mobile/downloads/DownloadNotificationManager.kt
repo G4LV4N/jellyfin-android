@@ -81,7 +81,8 @@ class NotificationProgressCallback(
     }
 
     override suspend fun onProgress(downloaded: Long, total: Long) {
-        val progress = (downloaded.toFloat() / (total.toFloat()) * 100).toInt().coerceIn(0, 100)
+        if (total <= 0L) return
+        val progress = (downloaded.toFloat() / total.toFloat() * 100f).toInt().coerceIn(0, 100)
 
         if (lastProgress == progress) return
         lastProgress = progress
@@ -91,6 +92,7 @@ class NotificationProgressCallback(
                 setContentText(context.getString(R.string.download_completed))
                 setSubText(null)
                 setProgress(0, 0, false)
+                setOngoing(false)
                 setSmallIcon(android.R.drawable.stat_sys_download_done)
             }
         } else {
@@ -98,7 +100,7 @@ class NotificationProgressCallback(
                 setContentText(null)
                 setSubText(context.getString(R.string.download_progress, progress))
                 setProgress(100, progress, false)
-                setOngoing(false)
+                setOngoing(true)
             }
         }
 

@@ -19,6 +19,8 @@ sealed class ActivityEvent {
         val sourceUrl: String,
         val pageIndex: Int = 0,
         val epubCfi: String = "",
+        val folderName: String = "",
+        val contentUri: String = "",
     ) : ActivityEvent()
     class DownloadItems(val itemIds: Collection<UUID>) : ActivityEvent()
     class CastMessage(val action: String, val args: JSONArray) : ActivityEvent()

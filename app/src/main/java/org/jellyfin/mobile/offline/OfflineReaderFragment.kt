@@ -1,6 +1,8 @@
 package org.jellyfin.mobile.offline
 
 import android.annotation.SuppressLint
+import android.content.Context
+import android.net.Uri
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
@@ -11,6 +13,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
+import androidx.documentfile.provider.DocumentFile
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import androidx.webkit.WebViewAssetLoader
@@ -18,6 +21,7 @@ import androidx.webkit.WebViewClientCompat
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import org.jellyfin.mobile.app.StorageManager
 import org.jellyfin.mobile.utils.BackPressInterceptor
 import org.koin.android.ext.android.inject
 import java.io.FileInputStream
@@ -27,10 +31,12 @@ import java.util.UUID
  * Self-contained offline reader fragment hosting our bundled BookOsd-style reader
  * (`app/src/main/assets/offline_reader/`) via `WebViewAssetLoader` at
  * `https://appassets.androidplatform.net/` so EPUB, PDF, and pre-extracted comic pages
- * stream safely from app-private storage without external apps or internet access.
+ * stream safely from either the user's assigned SAF Downloads folder (SD card) or
+ * legacy app-private storage without external apps or internet access.
  */
 class OfflineReaderFragment : Fragment(), BackPressInterceptor {
     private val offlineStorage: OfflineBookStorage by inject()
+    private val storageManager: StorageManager by inject()
     private val progressSyncManager: OfflineProgressSyncManager by inject()
 
     private var webView: WebView? = null
@@ -43,6 +49,8 @@ class OfflineReaderFragment : Fragment(), BackPressInterceptor {
     private var sourceUrl: String = ""
     private var initialPageIndex: Int = 0
     private var initialEpubCfi: String = ""
+    private var folderName: String = ""
+    private var contentUriString: String = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -56,6 +64,8 @@ class OfflineReaderFragment : Fragment(), BackPressInterceptor {
         sourceUrl = args.getString(ARG_SOURCE_URL).orEmpty()
         initialPageIndex = args.getInt(ARG_PAGE_INDEX, 0)
         initialEpubCfi = args.getString(ARG_EPUB_CFI).orEmpty()
+        folderName = args.getString(ARG_FOLDER_NAME).orEmpty()
+        contentUriString = args.getString(ARG_CONTENT_URI).orEmpty()
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -66,7 +76,17 @@ class OfflineReaderFragment : Fragment(), BackPressInterceptor {
     ): View {
         val assetLoader = WebViewAssetLoader.Builder()
             .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(requireContext()))
-            .addPathHandler("/offline/", OfflineFilesPathHandler(offlineStorage))
+            .addPathHandler(
+                "/offline/",
+                OfflineFilesPathHandler(
+                    context = requireContext().applicationContext,
+                    storageManager = storageManager,
+                    internalStorage = offlineStorage,
+                    targetItemId = itemId,
+                    folderName = folderName,
+                    directContentUri = contentUriString.takeIf { it.isNotBlank() }?.let(Uri::parse),
+                ),
+            )
             .build()
 
         return WebView(requireContext()).apply {
@@ -156,12 +176,37 @@ class OfflineReaderFragment : Fragment(), BackPressInterceptor {
     }
 
     /**
-     * Streams local files safely from [OfflineBookStorage] with path-traversal protection
-     * and accurate MIME types so large PDFs and comic pages load without Base64 memory bloat.
+     * Streams local files safely from the user's assigned SAF folder (SD card) with an
+     * in-memory page index cache for instant comic page turns, and falls back to legacy
+     * app-private [OfflineBookStorage] if an older download lives there.
      */
     private class OfflineFilesPathHandler(
-        private val storage: OfflineBookStorage,
+        private val context: Context,
+        private val storageManager: StorageManager,
+        private val internalStorage: OfflineBookStorage,
+        private val targetItemId: UUID,
+        private val folderName: String,
+        private val directContentUri: Uri?,
     ) : WebViewAssetLoader.PathHandler {
+        private val safPagesCache: Map<String, DocumentFile> by lazy {
+            val pagesDir = resolveSafItemDir()?.findFile(OfflineBookStorage.PAGES_FOLDER_NAME)
+                ?.takeIf { it.isDirectory }
+                ?: return@lazy emptyMap()
+            pagesDir.listFiles()
+                .filter { it.isFile && !it.name.isNullOrBlank() }
+                .associateBy { it.name!! }
+        }
+
+        private val safItemDir: DocumentFile? by lazy { resolveSafItemDir() }
+
+        private fun resolveSafItemDir(): DocumentFile? {
+            if (folderName.isBlank()) return null
+            val root = storageManager.getStorageLocation() ?: return null
+            val safeName = OfflineBookHelper.sanitizeFileName(folderName, targetItemId.toString())
+            return root.findFile(folderName)?.takeIf { it.isDirectory }
+                ?: root.findFile(safeName)?.takeIf { it.isDirectory }
+        }
+
         override fun handle(path: String): WebResourceResponse? {
             val clean = path.trimStart('/')
             val slash = clean.indexOf('/')
@@ -169,31 +214,79 @@ class OfflineReaderFragment : Fragment(), BackPressInterceptor {
 
             val itemIdStr = clean.substring(0, slash)
             val relative = clean.substring(slash + 1)
-            val itemId = runCatching { UUID.fromString(itemIdStr) }.getOrNull() ?: return null
-            val file = storage.findLocalFile(itemId, relative) ?: return null
+            val requestedId = runCatching { UUID.fromString(itemIdStr) }.getOrNull() ?: return null
+            if (requestedId != targetItemId) return null
 
-            val mimeType = when (file.extension.lowercase()) {
+            val ext = relative.substringAfterLast('.', "").lowercase()
+            val mimeType = when (ext) {
                 "json" -> "application/json"
                 "pdf" -> "application/pdf"
                 "epub" -> "application/epub+zip"
                 "jpg", "jpeg" -> "image/jpeg"
                 "png" -> "image/png"
                 "webp" -> "image/webp"
-                else -> MimeTypeMap.getSingleton()
-                    .getMimeTypeFromExtension(file.extension.lowercase())
+                else -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
                     ?: "application/octet-stream"
             }
 
+            // 1. Try direct SAF content URI for root book/manifest file
+            val contentUri = directContentUri
+            if (!relative.contains('/') && contentUri != null && contentUri.scheme == "content") {
+                val doc = DocumentFile.fromSingleUri(context, contentUri)
+                if (doc != null && doc.exists()) {
+                    val stream = runCatching { context.contentResolver.openInputStream(contentUri) }.getOrNull()
+                    if (stream != null) {
+                        return WebResourceResponse(
+                            mimeType,
+                            null,
+                            200,
+                            "OK",
+                            mapOf(
+                                "Content-Length" to doc.length().toString(),
+                                "Cache-Control" to "no-store",
+                            ),
+                            stream,
+                        )
+                    }
+                }
+            }
+
+            // 2. Try SAF pages/ cache or SAF item folder
+            val safDoc = if (relative.startsWith("${OfflineBookStorage.PAGES_FOLDER_NAME}/")) {
+                val pageName = relative.removePrefix("${OfflineBookStorage.PAGES_FOLDER_NAME}/")
+                safPagesCache[pageName]
+            } else {
+                safItemDir?.findFile(relative)
+            }
+            if (safDoc != null && safDoc.exists()) {
+                val stream = runCatching { context.contentResolver.openInputStream(safDoc.uri) }.getOrNull()
+                if (stream != null) {
+                    return WebResourceResponse(
+                        mimeType,
+                        null,
+                        200,
+                        "OK",
+                        mapOf(
+                            "Content-Length" to safDoc.length().toString(),
+                            "Cache-Control" to "no-store",
+                        ),
+                        stream,
+                    )
+                }
+            }
+
+            // 3. Fallback to legacy app-private internal storage
+            val internalFile = internalStorage.findLocalFile(requestedId, relative) ?: return null
             return WebResourceResponse(
                 mimeType,
                 null,
                 200,
                 "OK",
                 mapOf(
-                    "Content-Length" to file.length().toString(),
+                    "Content-Length" to internalFile.length().toString(),
                     "Cache-Control" to "no-store",
                 ),
-                FileInputStream(file),
+                FileInputStream(internalFile),
             )
         }
     }
@@ -208,5 +301,7 @@ class OfflineReaderFragment : Fragment(), BackPressInterceptor {
         const val ARG_SOURCE_URL = "offline_source_url"
         const val ARG_PAGE_INDEX = "offline_page_index"
         const val ARG_EPUB_CFI = "offline_epub_cfi"
+        const val ARG_FOLDER_NAME = "offline_folder_name"
+        const val ARG_CONTENT_URI = "offline_content_uri"
     }
 }

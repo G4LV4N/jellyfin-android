@@ -1,12 +1,16 @@
 package org.jellyfin.mobile.offline
 
+import android.content.Context
 import android.net.Uri
 import android.os.ParcelFileDescriptor
+import androidx.documentfile.provider.DocumentFile
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.jellyfin.mobile.app.StorageManager
 import org.jellyfin.mobile.data.dao.DownloadDao
 import org.jellyfin.mobile.data.entity.DownloadFileEntity
 import org.jellyfin.mobile.data.entity.DownloadFiles
@@ -20,22 +24,23 @@ import org.jellyfin.sdk.api.client.util.AuthorizationHeaderBuilder
 import org.jellyfin.sdk.model.api.ImageFormat
 import org.jellyfin.sdk.model.api.ImageType
 import timber.log.Timber
-import java.io.File
-import java.io.FileOutputStream
 import java.io.IOException
 import java.net.URLEncoder
 import kotlin.coroutines.coroutineContext
 
 /**
- * Handles offline downloads for books, PDFs, and comics/manga inside app-private storage.
+ * Handles offline downloads for books, PDFs, and comics/manga inside the user's assigned
+ * Downloads folder (Storage Access Framework / SD card) with `.nomedia` markers so comic
+ * page images stay hidden from the phone's Photos/Gallery app.
  *
  * - Comics/Manga (`cbz`, `cbr`, `cb7`, `cbt`): fetches `pages.json` + pre-extracted JPEG pages
- *   from Jellyfin's `/Books/{itemId}/Pages` API (skipping valid existing pages so cancel/retry
- *   resumes immediately). Falls back cleanly to raw archive download if a server lacks those routes.
+ *   from Jellyfin's `/Books/{itemId}/Pages` API (listing existing files once so resume/retry
+ *   is fast on SD cards). Falls back cleanly to raw archive download if a server lacks those routes.
  * - EPUB / PDF: downloads the raw file with HTTP `Range` resume via [FileDownloader].
  */
 class OfflineBookDownloader(
-    private val storage: OfflineBookStorage,
+    private val context: Context,
+    private val storageManager: StorageManager,
     private val downloadDao: DownloadDao,
     private val okHttpClient: OkHttpClient,
     private val fileDownloader: FileDownloader,
@@ -48,17 +53,26 @@ class OfflineBookDownloader(
         val item = downloadWithFiles.download.item
         val itemId = item.id
         val downloadId = downloadWithFiles.download.id
-        val itemDir = storage.getItemDir(itemId)
+
+        val rootDir = storageManager.getStorageLocation()
+            ?: error("Downloads folder is not configured. Please choose a downloads folder in Settings.")
+        storageManager.ensureNoMedia(rootDir)
+
+        val folderName = OfflineBookHelper.sanitizeFileName(downloadWithFiles.download.path, itemId.toString())
+        val itemDir = rootDir.findFile(folderName)?.takeIf { it.isDirectory }
+            ?: rootDir.createDirectory(folderName)
+            ?: error("Unable to create folder $folderName inside your downloads location.")
+        storageManager.ensureNoMedia(itemDir)
 
         // 1. Download primary cover image if available
-        downloadCoverIfAvailable(api, downloadWithFiles)
+        downloadCoverIfAvailable(api, downloadWithFiles, itemDir)
 
         // 2. For comic archives, prefer pre-extracted pages.json + page images
         val format = OfflineBookHelper.classifyFormat(item)
         if (format == OfflineBookFormat.COMIC_ARCHIVE) {
             val pagesResult = fetchComicPages(api, itemId.toString())
             if (pagesResult != null) {
-                downloadComicPages(api, downloadWithFiles, pagesResult, progressCallback)
+                downloadComicPages(api, downloadWithFiles, itemDir, pagesResult, progressCallback)
                 return@withContext
             }
             Timber.i("Server lacks /Books/%s/Pages; falling back to raw archive download", itemId)
@@ -67,31 +81,41 @@ class OfflineBookDownloader(
         // 3. Raw file download (EPUB, PDF, or fallback archive) with HTTP Range resume
         val fallbackName = "book.${OfflineBookHelper.extractExtension(item.path) ?: "bin"}"
         val fileName = OfflineBookHelper.sanitizeFileName(item.path.orEmpty(), fallbackName)
-        val targetFile = File(itemDir, fileName)
+        val mimeType = when (OfflineBookHelper.extractExtension(fileName)) {
+            "epub" -> "application/epub+zip"
+            "pdf" -> "application/pdf"
+            "cbz" -> "application/vnd.comicbook+zip"
+            "cbr" -> "application/vnd.comicbook-rar"
+            else -> "application/octet-stream"
+        }
+        val targetDoc = itemDir.findFile(fileName)
+            ?: itemDir.createFile(mimeType, fileName)
+            ?: error("Unable to create file $fileName in $folderName")
+
         val fileEntity = upsertFileEntity(
             existing = downloadWithFiles.files.firstOrNull { it.type == DownloadFileType.ITEM },
             downloadId = downloadId,
             type = DownloadFileType.ITEM,
-            file = targetFile,
+            fileName = targetDoc.name ?: fileName,
+            uri = targetDoc.uri,
         )
 
         downloadDao.updateFile(fileEntity.copy(status = DownloadStatus.DOWNLOADING))
         val remoteUri = Uri.parse(api.libraryApi.getDownloadUrl(itemId))
 
         try {
-            val pfd = ParcelFileDescriptor.open(
-                targetFile,
-                ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_READ_WRITE,
-            )
+            val pfd = context.contentResolver.openFileDescriptor(targetDoc.uri, "rw")
+                ?: error("Unable to open file descriptor for ${targetDoc.name}")
             fileDownloader.downloadAndSave(
                 api = api,
                 from = remoteUri,
                 to = pfd,
                 progressCallback = progressCallback,
             )
+            val finalSize = DocumentFile.fromSingleUri(context, targetDoc.uri)?.length() ?: 0L
             downloadDao.updateFile(
                 fileEntity.copy(
-                    size = targetFile.length(),
+                    size = finalSize,
                     status = DownloadStatus.DOWNLOADED,
                 ),
             )
@@ -119,6 +143,7 @@ class OfflineBookDownloader(
     private suspend fun downloadComicPages(
         api: ApiClient,
         downloadWithFiles: DownloadFiles,
+        itemDir: DocumentFile,
         payload: RemoteBookPagesPayload,
         progressCallback: FileDownloader.ProgressCallback,
     ) {
@@ -147,36 +172,59 @@ class OfflineBookDownloader(
             pages = payload.pages,
         )
 
-        val manifestFile = storage.getManifestFile(itemId)
+        val manifestDoc = itemDir.findFile(OfflineBookStorage.MANIFEST_FILE_NAME)
+            ?: itemDir.createFile("application/json", OfflineBookStorage.MANIFEST_FILE_NAME)
+            ?: error("Unable to create ${OfflineBookStorage.MANIFEST_FILE_NAME}")
+
         val manifestEntity = upsertFileEntity(
             existing = downloadWithFiles.files.firstOrNull { it.type == DownloadFileType.ITEM },
             downloadId = downloadId,
             type = DownloadFileType.ITEM,
-            file = manifestFile,
+            fileName = manifestDoc.name ?: OfflineBookStorage.MANIFEST_FILE_NAME,
+            uri = manifestDoc.uri,
         )
         downloadDao.updateFile(manifestEntity.copy(status = DownloadStatus.DOWNLOADING))
 
-        val pagesDir = storage.getPagesDir(itemId)
+        val pagesDir = itemDir.findFile(OfflineBookStorage.PAGES_FOLDER_NAME)?.takeIf { it.isDirectory }
+            ?: itemDir.createDirectory(OfflineBookStorage.PAGES_FOLDER_NAME)
+            ?: error("Unable to create ${OfflineBookStorage.PAGES_FOLDER_NAME} folder")
+        storageManager.ensureNoMedia(pagesDir)
+
+        // List existing pages once so resume checks are O(1) instead of O(N) on SD card SAF
+        val existingPages = pagesDir.listFiles()
+            .filter { it.isFile && !it.name.isNullOrBlank() }
+            .associateBy { it.name!! }
+            .toMutableMap()
+
         val totalPages = payload.pages.size.coerceAtLeast(1)
         var totalBytes = 0L
 
         for ((idx, page) in payload.pages.withIndex()) {
             coroutineContext.ensureActive()
-            val pageFile = File(pagesDir, page.localFile)
-            if (!pageFile.exists() || pageFile.length() == 0L) {
+            val existingPage = existingPages[page.localFile]
+            val pageSize = if (existingPage != null && existingPage.length() > 0L) {
+                existingPage.length()
+            } else {
+                val targetDoc = existingPage
+                    ?: pagesDir.createFile("image/jpeg", page.localFile)
+                    ?: error("Unable to create comic page ${page.localFile}")
+                existingPages[page.localFile] = targetDoc
                 downloadPageWithRetry(
                     url = "$baseUrl/Books/$itemId/Pages/${page.index}?format=jpg",
                     authHeader = authHeader,
-                    target = pageFile,
+                    targetUri = targetDoc.uri,
                 )
             }
-            totalBytes += pageFile.length()
+            totalBytes += pageSize
             progressCallback.onProgress((idx + 1).toLong(), totalPages.toLong())
         }
 
         // Write pages.json only after all pages succeed so partial downloads can be resumed cleanly
-        manifestFile.writeText(ComicManifestParser.encodeManifest(manifest))
-        totalBytes += manifestFile.length()
+        val manifestBytes = ComicManifestParser.encodeManifest(manifest).toByteArray(Charsets.UTF_8)
+        context.contentResolver.openOutputStream(manifestDoc.uri, "wt")?.use { out ->
+            out.write(manifestBytes)
+        } ?: error("Unable to write ${OfflineBookStorage.MANIFEST_FILE_NAME}")
+        totalBytes += manifestBytes.size.toLong()
 
         downloadDao.updateFile(
             manifestEntity.copy(
@@ -186,57 +234,61 @@ class OfflineBookDownloader(
         )
     }
 
-    private fun downloadPageWithRetry(url: String, authHeader: String, target: File) {
+    private suspend fun downloadPageWithRetry(url: String, authHeader: String, targetUri: Uri): Long {
         var lastError: Exception? = null
-        val tempFile = File(target.parentFile, "${target.name}.tmp")
         repeat(MAX_PAGE_RETRIES) { attempt ->
+            coroutineContext.ensureActive()
             try {
                 val request = Request.Builder()
                     .url(url)
                     .header("Authorization", authHeader)
                     .build()
+                var bytesWritten = 0L
                 okHttpClient.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) {
                         throw IOException("HTTP ${response.code} downloading comic page $url")
                     }
                     val body = response.body ?: throw IOException("Empty body downloading comic page $url")
-                    body.byteStream().use { input ->
-                        FileOutputStream(tempFile).use { output ->
-                            input.copyTo(output)
-                        }
-                    }
+                    context.contentResolver.openOutputStream(targetUri, "wt")?.use { output ->
+                        bytesWritten = body.byteStream().copyTo(output)
+                    } ?: throw IOException("Unable to open output stream for $targetUri")
                 }
-                if (tempFile.length() == 0L) {
+                if (bytesWritten == 0L) {
                     throw IOException("Zero-byte comic page from $url")
                 }
-                if (target.exists()) target.delete()
-                if (!tempFile.renameTo(target)) {
-                    tempFile.copyTo(target, overwrite = true)
-                    tempFile.delete()
-                }
-                return
+                return bytesWritten
             } catch (e: IOException) {
                 lastError = e
-                tempFile.delete()
                 Timber.w(e, "Retrying comic page %s (attempt %d/%d)", url, attempt + 1, MAX_PAGE_RETRIES)
+                if (attempt + 1 < MAX_PAGE_RETRIES) {
+                    delay(PAGE_RETRY_BACKOFF_MS * (attempt + 1))
+                }
             }
         }
         throw lastError ?: IOException("Failed to download comic page $url")
     }
 
-    private suspend fun downloadCoverIfAvailable(api: ApiClient, downloadWithFiles: DownloadFiles) {
+    private suspend fun downloadCoverIfAvailable(
+        api: ApiClient,
+        downloadWithFiles: DownloadFiles,
+        itemDir: DocumentFile,
+    ) {
         val item = downloadWithFiles.download.item
         val imageTag = item.imageTags?.get(ImageType.PRIMARY) ?: return
-        val coverFile = storage.getPrimaryImageFile(item.id)
+        val coverDoc = itemDir.findFile(OfflineBookStorage.PRIMARY_IMAGE_FILE_NAME)
+            ?: itemDir.createFile("image/webp", OfflineBookStorage.PRIMARY_IMAGE_FILE_NAME)
+            ?: return
+
         val entity = upsertFileEntity(
             existing = downloadWithFiles.files.firstOrNull { it.type == DownloadFileType.IMAGE_PRIMARY },
             downloadId = downloadWithFiles.download.id,
             type = DownloadFileType.IMAGE_PRIMARY,
-            file = coverFile,
+            fileName = coverDoc.name ?: OfflineBookStorage.PRIMARY_IMAGE_FILE_NAME,
+            uri = coverDoc.uri,
         )
 
-        if (coverFile.exists() && coverFile.length() > 0L) {
-            downloadDao.updateFile(entity.copy(size = coverFile.length(), status = DownloadStatus.DOWNLOADED))
+        if (coverDoc.length() > 0L) {
+            downloadDao.updateFile(entity.copy(size = coverDoc.length(), status = DownloadStatus.DOWNLOADED))
             return
         }
 
@@ -251,14 +303,16 @@ class OfflineBookDownloader(
                 .url(url)
                 .header("Authorization", buildAuthHeader(api))
                 .build()
+            var bytesWritten = 0L
             okHttpClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return@use
-                response.body?.byteStream()?.use { input ->
-                    FileOutputStream(coverFile).use { output -> input.copyTo(output) }
+                val body = response.body ?: return@use
+                context.contentResolver.openOutputStream(coverDoc.uri, "wt")?.use { output ->
+                    bytesWritten = body.byteStream().copyTo(output)
                 }
             }
-            if (coverFile.length() > 0L) {
-                downloadDao.updateFile(entity.copy(size = coverFile.length(), status = DownloadStatus.DOWNLOADED))
+            if (bytesWritten > 0L) {
+                downloadDao.updateFile(entity.copy(size = bytesWritten, status = DownloadStatus.DOWNLOADED))
             }
         }.onFailure { Timber.w(it, "Could not cache cover for %s", item.id) }
     }
@@ -293,13 +347,13 @@ class OfflineBookDownloader(
         existing: DownloadFileEntity?,
         downloadId: Long,
         type: DownloadFileType,
-        file: File,
+        fileName: String,
+        uri: Uri,
     ): DownloadFileEntity {
-        val uri = Uri.fromFile(file)
         if (existing != null) {
             val updated = existing.copy(
                 type = type,
-                fileName = file.name,
+                fileName = fileName,
                 uri = uri,
                 status = DownloadStatus.QUEUED,
             )
@@ -310,7 +364,7 @@ class OfflineBookDownloader(
             downloadId = downloadId,
             type = type,
             size = 0L,
-            fileName = file.name,
+            fileName = fileName,
             uri = uri,
             status = DownloadStatus.QUEUED,
         )
@@ -319,6 +373,7 @@ class OfflineBookDownloader(
     }
 
     companion object {
-        private const val MAX_PAGE_RETRIES = 3
+        private const val MAX_PAGE_RETRIES = 5
+        private const val PAGE_RETRY_BACKOFF_MS = 500L
     }
 }

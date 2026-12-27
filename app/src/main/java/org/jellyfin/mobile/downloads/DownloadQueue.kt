@@ -18,6 +18,7 @@ import org.jellyfin.sdk.api.client.extensions.imageApi
 import org.jellyfin.sdk.api.client.extensions.libraryApi
 import org.jellyfin.sdk.model.api.ImageFormat
 import org.jellyfin.sdk.model.api.ImageType
+import timber.log.Timber
 import java.io.IOException
 
 class DownloadQueue(
@@ -85,9 +86,11 @@ class DownloadQueue(
             }
             throw e
         } catch (e: IOException) {
+            Timber.w(e, "Transient IO error downloading %s; re-queueing for retry", downloadWithFiles.download.item.name)
             downloadDao.update(downloadWithFiles.download.copy(status = DownloadStatus.QUEUED))
             throw e
         } catch (e: Exception) {
+            Timber.e(e, "Fatal error downloading %s", downloadWithFiles.download.item.name)
             downloadDao.update(downloadWithFiles.download.copy(status = DownloadStatus.ERROR))
             throw e
         }

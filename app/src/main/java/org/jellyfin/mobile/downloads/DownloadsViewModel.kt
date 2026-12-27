@@ -100,21 +100,44 @@ class DownloadsViewModel : ViewModel(), KoinComponent {
     private fun openOfflineBook(download: DownloadEntity) {
         viewModelScope.launch {
             val resolved = withContext(Dispatchers.IO) {
-                val mode = offlineBookStorage.detectOfflineMode(download.itemId) ?: return@withContext null
-                val sourceUrl = when (mode) {
-                    "comic" -> "/offline/${download.itemId}/${OfflineBookStorage.MANIFEST_FILE_NAME}"
-                    "pdf" -> offlineBookStorage.findBookFileByExtension(download.itemId, "pdf")
-                        ?.let { "/offline/${download.itemId}/${it.name}" }
-                    "epub" -> offlineBookStorage.findBookFileByExtension(download.itemId, "epub")
-                        ?.let { "/offline/${download.itemId}/${it.name}" }
-                    else -> null
-                } ?: return@withContext null
+                val files = downloadDao.getFiles(download.id)
+                val itemFile = files.firstOrNull { it.type == DownloadFileType.ITEM }
+
+                // 1. Prefer SAF (SD card / assigned downloads folder) item record
+                val safResolved = if (itemFile != null && itemFile.uri.scheme == "content") {
+                    val fileName = itemFile.fileName
+                    val mode = when {
+                        fileName.equals(OfflineBookStorage.MANIFEST_FILE_NAME, ignoreCase = true) -> "comic"
+                        fileName.endsWith(".pdf", ignoreCase = true) -> "pdf"
+                        fileName.endsWith(".epub", ignoreCase = true) -> "epub"
+                        else -> null
+                    }
+                    mode?.let { Triple(it, "/offline/${download.itemId}/$fileName", itemFile.uri.toString()) }
+                } else {
+                    null
+                }
+
+                // 2. Fallback to legacy app-private internal storage
+                val finalResolved = safResolved ?: run {
+                    val mode = offlineBookStorage.detectOfflineMode(download.itemId) ?: return@withContext null
+                    val sourceUrl = when (mode) {
+                        "comic" -> "/offline/${download.itemId}/${OfflineBookStorage.MANIFEST_FILE_NAME}"
+                        "pdf" -> offlineBookStorage.findBookFileByExtension(download.itemId, "pdf")
+                            ?.let { "/offline/${download.itemId}/${it.name}" }
+                        "epub" -> offlineBookStorage.findBookFileByExtension(download.itemId, "epub")
+                            ?.let { "/offline/${download.itemId}/${it.name}" }
+                        else -> null
+                    } ?: return@withContext null
+                    Triple(mode, sourceUrl, "")
+                }
+
                 val savedProgress = progressSyncManager.getProgress(download.itemId)
-                Triple(mode, sourceUrl, savedProgress)
+                Pair(finalResolved, savedProgress)
             }
 
             if (resolved != null) {
-                val (mode, sourceUrl, savedProgress) = resolved
+                val (fileInfo, savedProgress) = resolved
+                val (mode, sourceUrl, contentUri) = fileInfo
                 val seriesName = OfflineBookHelper.resolveSeriesGroup(download.item).takeIf { it != "Standalone" }.orEmpty()
                 activityEventHandler.emit(
                     ActivityEvent.OpenOfflineReader(
@@ -127,6 +150,8 @@ class DownloadsViewModel : ViewModel(), KoinComponent {
                         sourceUrl = sourceUrl,
                         pageIndex = savedProgress?.pageIndex ?: 0,
                         epubCfi = savedProgress?.epubCfi.orEmpty(),
+                        folderName = download.path,
+                        contentUri = contentUri,
                     ),
                 )
             } else {
@@ -199,7 +224,13 @@ class DownloadsViewModel : ViewModel(), KoinComponent {
     fun refreshOfflineStorageSize() {
         viewModelScope.launch {
             _offlineStorageBytes.value = withContext(Dispatchers.IO) {
-                offlineBookStorage.totalSizeBytes()
+                val internalBytes = offlineBookStorage.totalSizeBytes()
+                val safBytes = downloads.value
+                    .filter { OfflineBookHelper.isOfflineBookItem(it.download.item) }
+                    .flatMap { it.files }
+                    .filter { it.uri.scheme == "content" }
+                    .sumOf { it.size }
+                internalBytes + safBytes
             }
         }
     }

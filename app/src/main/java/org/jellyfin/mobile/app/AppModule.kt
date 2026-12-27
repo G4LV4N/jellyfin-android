@@ -60,13 +60,21 @@ import org.koin.core.module.dsl.viewModel
 import org.koin.core.qualifier.named
 import org.koin.dsl.module
 import java.io.File
+import java.util.concurrent.TimeUnit
 
 const val PLAYER_EVENT_CHANNEL = "PlayerEventChannel"
 private const val TS_SEARCH_PACKETS = 1800
 
 val applicationModule = module {
     single { AppPreferences(androidApplication()) }
-    single { OkHttpClient() }
+    single {
+        OkHttpClient.Builder()
+            .connectTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .build()
+    }
     single { ImageLoader(androidApplication()) }
     single { PermissionRequestHelper() }
     single { RemoteVolumeProvider(get()) }
@@ -176,7 +184,7 @@ val applicationModule = module {
 
     single(createdAtStart = true) { StorageManager(get(), get()) }
     single { OfflineBookStorage(get()) }
-    single { OfflineBookDownloader(get(), get(), get(), get()) }
+    single { OfflineBookDownloader(get(), get(), get(), get(), get()) }
     single { OfflineProgressSyncManager(get(), get(), get()) }
     single { DownloadManager(get(), get(), get(), get(), get(), get(), get()) }
     single { DownloadNotificationManager(get()) }

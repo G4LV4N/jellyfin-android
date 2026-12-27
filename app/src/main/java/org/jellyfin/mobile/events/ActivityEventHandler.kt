@@ -87,6 +87,8 @@ class ActivityEventHandler(
                     putString(OfflineReaderFragment.ARG_SOURCE_URL, event.sourceUrl)
                     putInt(OfflineReaderFragment.ARG_PAGE_INDEX, event.pageIndex)
                     putString(OfflineReaderFragment.ARG_EPUB_CFI, event.epubCfi)
+                    putString(OfflineReaderFragment.ARG_FOLDER_NAME, event.folderName)
+                    putString(OfflineReaderFragment.ARG_CONTENT_URI, event.contentUri)
                 }
                 supportFragmentManager.addFragment<OfflineReaderFragment>(args)
             }

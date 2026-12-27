@@ -92,6 +92,9 @@ class FileDownloader(
         val contentRange = response.getContentRange()
 
         val output = ParcelFileDescriptor.AutoCloseOutputStream(to)
+        if (response.code == 200 && contentRange.start == 0L) {
+            output.channel.truncate(0L)
+        }
         output.channel.position(contentRange.start)
 
         val inputStream = response.body?.byteStream() ?: error("Response does not contain a body")
