@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=3.0, user-scalable=yes" />
+    <title>MyJellyfin Offline Reader</title>
+    <link rel="stylesheet" href="reader.css" />
+</head>
+<body class="theme-dark">
+    <header id="topBar" class="toolbar toolbar-top hidden">
+        <button id="btnBack" class="tool-btn" type="button" aria-label="Back">&#8592;</button>
+        <div class="title-group">
+            <div id="bookTitle" class="book-title">Loading...</div>
+            <div id="bookSubtitle" class="book-subtitle"></div>
+        </div>
+        <button id="btnSettings" class="tool-btn" type="button" aria-label="Settings">&#9881;</button>
+    </header>
+
+    <main id="viewport" class="viewport">
+        <div id="statusMessage" class="status-message">Opening offline item...</div>
+        <div id="comicStage" class="comic-stage hidden"></div>
+        <div id="pdfStage" class="pdf-stage hidden"></div>
+        <div id="epubStage" class="epub-stage hidden"></div>
+    </main>
+
+    <aside id="settingsPanel" class="settings-panel hidden">
+        <div class="settings-header">
+            <span>Reader Settings</span>
+            <button id="btnCloseSettings" class="tool-btn" type="button" aria-label="Close">&times;</button>
+        </div>
+        <div id="comicSettings" class="settings-group hidden">
+            <label class="setting-row">
+                <span>Direction</span>
+                <select id="selDirection">
+                    <option value="ltr">Left to Right</option>
+                    <option value="rtl">Right to Left (Manga)</option>
+                    <option value="webtoon">Webtoon Scroll</option>
+                </select>
+            </label>
+            <label class="setting-row">
+                <span>Layout</span>
+                <select id="selLayout">
+                    <option value="single">Single Page</option>
+                    <option value="double">Double-Page Spread</option>
+                </select>
+            </label>
+            <label class="setting-row">
+                <span>Cover Offset</span>
+                <input id="chkCoverOffset" type="checkbox" checked />
+            </label>
+            <label class="setting-row">
+                <span>Scaling</span>
+                <select id="selFit">
+                    <option value="screen">Fit Screen</option>
+                    <option value="width">Fit Width</option>
+                    <option value="height">Fit Height</option>
+                    <option value="original">Original Size</option>
+                </select>
+            </label>
+        </div>
+
+        <div id="epubSettings" class="settings-group hidden">
+            <label class="setting-row">
+                <span>Mode</span>
+                <select id="selEpubFlow">
+                    <option value="paginated">Paginated</option>
+                    <option value="scrolled">Continuous Scroll</option>
+                </select>
+            </label>
+            <label class="setting-row">
+                <span>Columns</span>
+                <select id="selEpubColumns">
+                    <option value="single">Single Column</option>
+                    <option value="two">Two Columns</option>
+                </select>
+            </label>
+            <label class="setting-row">
+                <span>Theme</span>
+                <select id="selEpubTheme">
+                    <option value="dark">Dark</option>
+                    <option value="sepia">Sepia</option>
+                    <option value="light">Light</option>
+                </select>
+            </label>
+            <label class="setting-row">
+                <span>Font Size</span>
+                <input id="rngFontSize" type="range" min="80" max="180" step="10" value="110" />
+            </label>
+            <label class="setting-row">
+                <span>Line Height</span>
+                <input id="rngLineHeight" type="range" min="1.2" max="2.2" step="0.1" value="1.5" />
+            </label>
+            <label class="setting-row">
+                <span>Margins</span>
+                <input id="rngMargin" type="range" min="8" max="64" step="4" value="24" />
+            </label>
+        </div>
+    </aside>
+
+    <footer id="bottomBar" class="toolbar toolbar-bottom hidden">
+        <button id="btnPrev" class="tool-btn" type="button" aria-label="Previous">&#9664;</button>
+        <input id="pageSlider" class="page-slider" type="range" min="1" max="1" value="1" />
+        <span id="pageCounter" class="page-counter">1 / 1</span>
+        <button id="btnNext" class="tool-btn" type="button" aria-label="Next">&#9654;</button>
+    </footer>
+
+    <script src="vendor/pdf.min.js"></script>
+    <script src="vendor/epub.min.js"></script>
+    <script src="reader.js"></script>
+</body>
+</html>

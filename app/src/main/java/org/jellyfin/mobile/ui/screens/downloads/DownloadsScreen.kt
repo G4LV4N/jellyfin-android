@@ -1,5 +1,6 @@
 package org.jellyfin.mobile.ui.screens.downloads
 
+import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -11,6 +12,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -21,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.material.AlertDialog
 import androidx.compose.material.Card
 import androidx.compose.material.DropdownMenu
 import androidx.compose.material.DropdownMenuItem
@@ -46,6 +49,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -59,11 +63,16 @@ fun DownloadsScreen(
     viewModel: DownloadsViewModel = viewModel(),
     onBackPressed: () -> Unit = {},
 ) {
+    val context = LocalContext.current
     val downloads by viewModel.downloads.collectAsState()
+    val progressByItemId by viewModel.progressByItemId.collectAsState()
+    val pendingSyncCount by viewModel.pendingSyncCount.collectAsState()
+    val offlineStorageBytes by viewModel.offlineStorageBytes.collectAsState()
     val storageLocation by viewModel.storageLocation.collectAsState()
     val storageLocationAccessible by viewModel.storageLocationAccessible.collectAsState()
     val selection = remember { mutableStateSetOf<Long>() }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showClearOfflineConfirm by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
 
     val selectionMode = selection.isNotEmpty()
@@ -92,6 +101,29 @@ fun DownloadsScreen(
                 showDeleteConfirm = false
             },
             onDismiss = { showDeleteConfirm = false },
+        )
+    }
+
+    if (showClearOfflineConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearOfflineConfirm = false },
+            title = { Text("Clear Offline Library?") },
+            text = { Text("This deletes all downloaded offline books, PDFs, comics, and saved offline reading progress from this device.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.clearOfflineLibrary()
+                        showClearOfflineConfirm = false
+                    },
+                ) {
+                    Text("Clear", color = MaterialTheme.colors.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearOfflineConfirm = false }) {
+                    Text("Cancel")
+                }
+            },
         )
     }
 
@@ -155,47 +187,63 @@ fun DownloadsScreen(
                             enter = fadeIn(),
                             exit = fadeOut(),
                         ) {
-                            Row {
-                                IconButton(onClick = { showDeleteConfirm = true }) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Delete,
-                                        contentDescription = null,
-                                    )
+                            IconButton(onClick = { showDeleteConfirm = true }) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Delete,
+                                    contentDescription = null,
+                                )
+                            }
+                        }
+
+                        Box {
+                            IconButton(onClick = { showMenu = true }) {
+                                Icon(
+                                    imageVector = Icons.Outlined.MoreVert,
+                                    contentDescription = null,
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showMenu,
+                                onDismissRequest = { showMenu = false },
+                            ) {
+                                if (selectionMode && selection.size < downloads.size) {
+                                    DropdownMenuItem(
+                                        onClick = {
+                                            selection.addAll(downloads.map { it.download.id })
+                                            showMenu = false
+                                        },
+                                    ) {
+                                        Text(text = stringResource(R.string.select_all))
+                                    }
                                 }
 
-                                Box {
-                                    IconButton(onClick = { showMenu = true }) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.MoreVert,
-                                            contentDescription = null,
-                                        )
-                                    }
-                                    DropdownMenu(
-                                        expanded = showMenu,
-                                        onDismissRequest = { showMenu = false },
+                                if (selectionMode && selection.isNotEmpty()) {
+                                    DropdownMenuItem(
+                                        onClick = {
+                                            selection.clear()
+                                            showMenu = false
+                                        },
                                     ) {
-                                        if (selection.size < downloads.size) {
-                                            DropdownMenuItem(
-                                                onClick = {
-                                                    selection.addAll(downloads.map { it.download.id })
-                                                    showMenu = false
-                                                },
-                                            ) {
-                                                Text(text = stringResource(R.string.select_all))
-                                            }
-                                        }
-
-                                        if (selection.isNotEmpty()) {
-                                            DropdownMenuItem(
-                                                onClick = {
-                                                    selection.clear()
-                                                    showMenu = false
-                                                },
-                                            ) {
-                                                Text(text = stringResource(R.string.deselect_all))
-                                            }
-                                        }
+                                        Text(text = stringResource(R.string.deselect_all))
                                     }
+                                }
+
+                                DropdownMenuItem(
+                                    onClick = {
+                                        viewModel.syncPendingProgress()
+                                        showMenu = false
+                                    },
+                                ) {
+                                    Text(text = "Sync reading progress")
+                                }
+
+                                DropdownMenuItem(
+                                    onClick = {
+                                        showMenu = false
+                                        showClearOfflineConfirm = true
+                                    },
+                                ) {
+                                    Text(text = "Clear Offline Library")
                                 }
                             }
                         }
@@ -210,12 +258,19 @@ fun DownloadsScreen(
                     .fillMaxSize()
                     .padding(innerPadding),
             ) {
-                if (storageLocation == null) {
+                if (offlineStorageBytes > 0L || pendingSyncCount > 0) {
+                    OfflineSummaryBar(
+                        storageText = Formatter.formatShortFileSize(context, offlineStorageBytes),
+                        pendingSyncCount = pendingSyncCount,
+                    )
+                }
+
+                if (storageLocation == null && downloads.any { it.download.item.mediaType != org.jellyfin.sdk.model.api.MediaType.BOOK }) {
                     StorageLocationNotSetCard(
                         onFix = { storageLocationPicker.launch(null) },
                         modifier = Modifier.padding(16.dp),
                     )
-                } else if (!storageLocationAccessible) {
+                } else if (storageLocation != null && !storageLocationAccessible) {
                     StorageLocationInaccessibleCard(
                         onFix = { storageLocationPicker.launch(null) },
                         modifier = Modifier.padding(16.dp),
@@ -227,8 +282,10 @@ fun DownloadsScreen(
                 } else {
                     DownloadsList(
                         downloads = downloads,
+                        progressByItemId = progressByItemId,
                         onOpen = { viewModel.openDownload(it) },
                         onDownload = { viewModel.download(it) },
+                        onDeleteSeries = { seriesName -> viewModel.removeSeries(seriesName) },
                         selection = selection,
                         onToggleSelection = { download ->
                             if (selection.contains(download.id)) selection.remove(download.id)
@@ -240,6 +297,33 @@ fun DownloadsScreen(
             }
         },
     )
+}
+
+@Composable
+private fun OfflineSummaryBar(
+    storageText: String,
+    pendingSyncCount: Int,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "Offline Books & Comics: $storageText",
+            style = MaterialTheme.typography.caption,
+        )
+        if (pendingSyncCount > 0) {
+            Text(
+                text = "Pending Sync ($pendingSyncCount)",
+                style = MaterialTheme.typography.caption,
+                color = Color(0xFFFFC107),
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+    }
 }
 
 @Composable

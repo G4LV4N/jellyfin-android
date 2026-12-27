@@ -47,7 +47,7 @@ fun ConnectScreen(
             )
             StyledTextButton(
                 onClick = { activityEventHandler.emit(ActivityEvent.OpenDownloads) },
-                text = stringResource(R.string.view_downloads),
+                text = "Offline Books & Downloads",
             )
         }
     }

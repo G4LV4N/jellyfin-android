@@ -13,6 +13,19 @@
 -keepclassmembers class org.jellyfin.mobile.bridge.* {
     @android.webkit.JavascriptInterface public *;
 }
+-keepclassmembers class org.jellyfin.mobile.offline.* {
+    @android.webkit.JavascriptInterface public *;
+}
+
+# Keep kotlinx.serialization models used for offline comic manifests and metadata
+-keepattributes *Annotation*,InnerClasses
+-dontnote kotlinx.serialization.AnnotationsKt
+-keepclassmembers class org.jellyfin.mobile.offline.** {
+    *** Companion;
+}
+-keepclasseswithmembers class org.jellyfin.mobile.offline.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
 
 # Keep Chromecast methods
 -keepclassmembers class org.jellyfin.mobile.player.cast.Chromecast {

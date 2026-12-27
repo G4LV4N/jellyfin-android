@@ -11,6 +11,8 @@ import org.jellyfin.mobile.app.StorageManager
 import org.jellyfin.mobile.data.dao.DownloadDao
 import org.jellyfin.mobile.data.entity.DownloadFileEntity
 import org.jellyfin.mobile.data.entity.DownloadFiles
+import org.jellyfin.mobile.offline.OfflineBookDownloader
+import org.jellyfin.mobile.offline.OfflineBookHelper
 import org.jellyfin.sdk.api.client.ApiClient
 import org.jellyfin.sdk.api.client.extensions.imageApi
 import org.jellyfin.sdk.api.client.extensions.libraryApi
@@ -24,6 +26,7 @@ class DownloadQueue(
     private val downloadDao: DownloadDao,
     private val downloadNotificationManager: DownloadNotificationManager,
     private val storageManager: StorageManager,
+    private val offlineBookDownloader: OfflineBookDownloader,
     okHttpClient: OkHttpClient,
 ) {
     private data class QueuedFile(val file: DownloadFileEntity, val remoteUri: Uri)
@@ -58,15 +61,18 @@ class DownloadQueue(
         val api = apiClientController.getApiClient(downloadWithFiles.download.serverId, downloadWithFiles.download.userId)
 
         try {
-            val queuedFiles = prepareFiles(api, downloadWithFiles)
-
             val notificationProgressCallback = downloadNotificationManager.downloadFile(
                 downloadWithFiles.download.id,
                 downloadWithFiles.download.getDisplayName(context).orEmpty(),
             )
 
-            for (queuedFile in queuedFiles) {
-                download(api, queuedFile, notificationProgressCallback)
+            if (OfflineBookHelper.isOfflineBookItem(downloadWithFiles.download.item)) {
+                offlineBookDownloader.downloadBookOrComic(api, downloadWithFiles, notificationProgressCallback)
+            } else {
+                val queuedFiles = prepareFiles(api, downloadWithFiles)
+                for (queuedFile in queuedFiles) {
+                    download(api, queuedFile, notificationProgressCallback)
+                }
             }
 
             notificationProgressCallback.onEnd()

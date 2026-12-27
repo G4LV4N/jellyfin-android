@@ -34,6 +34,10 @@ import org.jellyfin.mobile.downloads.DownloadQueue
 import org.jellyfin.mobile.downloads.DownloadsViewModel
 import org.jellyfin.mobile.downloads.FileDownloader
 import org.jellyfin.mobile.events.ActivityEventHandler
+import org.jellyfin.mobile.offline.OfflineBookDownloader
+import org.jellyfin.mobile.offline.OfflineBookStorage
+import org.jellyfin.mobile.offline.OfflineProgressSyncManager
+import org.jellyfin.mobile.offline.OfflineReaderFragment
 import org.jellyfin.mobile.player.deviceprofile.DeviceProfileBuilder
 import org.jellyfin.mobile.player.interaction.PlayerEvent
 import org.jellyfin.mobile.player.mediasegments.MediaSegmentRepository
@@ -87,6 +91,7 @@ val applicationModule = module {
     // Fragments
     fragment { WebViewFragment() }
     fragment { PlayerFragment() }
+    fragment { OfflineReaderFragment() }
 
     // Connection helper
     single { ConnectionHelper(get(), get()) }
@@ -170,8 +175,11 @@ val applicationModule = module {
     }
 
     single(createdAtStart = true) { StorageManager(get(), get()) }
-    single { DownloadManager(get(), get(), get(), get(), get()) }
+    single { OfflineBookStorage(get()) }
+    single { OfflineBookDownloader(get(), get(), get(), get()) }
+    single { OfflineProgressSyncManager(get(), get(), get()) }
+    single { DownloadManager(get(), get(), get(), get(), get(), get(), get()) }
     single { DownloadNotificationManager(get()) }
-    single { DownloadQueue(get(), get(), get(), get(), get(), get()) }
+    single { DownloadQueue(get(), get(), get(), get(), get(), get(), get()) }
     single { FileDownloader(get()) }
 }

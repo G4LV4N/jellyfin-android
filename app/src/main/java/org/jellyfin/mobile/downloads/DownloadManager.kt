@@ -9,6 +9,9 @@ import org.jellyfin.mobile.data.dao.DownloadDao
 import org.jellyfin.mobile.data.entity.DownloadEntity
 import org.jellyfin.mobile.data.entity.ServerEntity
 import org.jellyfin.mobile.data.entity.UserEntity
+import org.jellyfin.mobile.offline.OfflineBookDownloader
+import org.jellyfin.mobile.offline.OfflineBookHelper
+import org.jellyfin.mobile.offline.OfflineBookStorage
 import org.jellyfin.sdk.api.client.ApiClient
 import org.jellyfin.sdk.api.client.extensions.itemsApi
 import org.jellyfin.sdk.model.api.ItemFields
@@ -20,6 +23,8 @@ class DownloadManager(
     private val downloadDao: DownloadDao,
     private val appPreferences: AppPreferences,
     private val storageManager: StorageManager,
+    private val offlineBookStorage: OfflineBookStorage,
+    private val offlineBookDownloader: OfflineBookDownloader,
 ) {
     companion object {
         /**
@@ -113,8 +118,32 @@ class DownloadManager(
         }
 
         if (deleteFiles) {
-            val storageLocation = storageManager.getStorageLocation()
-            storageLocation?.findFile(download.path)?.delete()
+            if (OfflineBookHelper.isOfflineBookItem(download.item)) {
+                offlineBookStorage.deleteItemFiles(download.itemId)
+            } else {
+                val storageLocation = storageManager.getStorageLocation()
+                storageLocation?.findFile(download.path)?.delete()
+            }
         }
+    }
+
+    suspend fun enqueueSeries(
+        server: ServerEntity,
+        user: UserEntity,
+        seriesName: String,
+        unreadOnly: Boolean = false,
+    ) = withContext(Dispatchers.IO) {
+        val ids = offlineBookDownloader.fetchSeriesItemIds(api, seriesName, unreadOnly)
+            .mapNotNull { runCatching { UUID.fromString(it) }.getOrNull() }
+        if (ids.isNotEmpty()) {
+            enqueueItems(server, user, ids)
+        }
+    }
+
+    suspend fun clearOfflineLibrary(downloads: List<DownloadEntity>) = withContext(Dispatchers.IO) {
+        for (download in downloads) {
+            delete(download.id, deleteFiles = true)
+        }
+        offlineBookStorage.clearAll()
     }
 }

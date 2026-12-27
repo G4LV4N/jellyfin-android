@@ -9,6 +9,17 @@ sealed class ActivityEvent {
     class ChangeFullscreen(val isFullscreen: Boolean) : ActivityEvent()
     class LaunchNativePlayer(val playOptions: PlayOptions, val preferences: PlayerWebPreferences? = null) : ActivityEvent()
     class OpenUrl(val uri: String, val grantReadPermission: Boolean = false) : ActivityEvent()
+    class OpenOfflineReader(
+        val itemId: UUID,
+        val serverId: Long,
+        val userId: Long,
+        val title: String,
+        val seriesName: String,
+        val mode: String,
+        val sourceUrl: String,
+        val pageIndex: Int = 0,
+        val epubCfi: String = "",
+    ) : ActivityEvent()
     class DownloadItems(val itemIds: Collection<UUID>) : ActivityEvent()
     class CastMessage(val action: String, val args: JSONArray) : ActivityEvent()
     data object RequestBluetoothPermission : ActivityEvent()

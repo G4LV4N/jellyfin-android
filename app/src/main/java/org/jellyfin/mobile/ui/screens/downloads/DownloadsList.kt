@@ -7,17 +7,24 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.Checkbox
 import androidx.compose.material.ExperimentalMaterialApi
+import androidx.compose.material.Icon
+import androidx.compose.material.IconButton
 import androidx.compose.material.LinearProgressIndicator
 import androidx.compose.material.ListItem
+import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Text
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
@@ -29,6 +36,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
@@ -38,9 +46,12 @@ import org.jellyfin.mobile.R
 import org.jellyfin.mobile.app.StorageManager
 import org.jellyfin.mobile.data.entity.DownloadEntity
 import org.jellyfin.mobile.data.entity.DownloadFiles
+import org.jellyfin.mobile.data.entity.OfflineReadingProgressEntity
 import org.jellyfin.mobile.downloads.DownloadFileType
 import org.jellyfin.mobile.downloads.DownloadStatus
+import org.jellyfin.mobile.offline.OfflineBookHelper
 import org.koin.compose.koinInject
+import java.util.UUID
 
 @Composable
 fun DownloadsList(
@@ -48,22 +59,84 @@ fun DownloadsList(
     onOpen: (DownloadEntity) -> Unit,
     onDownload: (DownloadEntity) -> Unit,
     modifier: Modifier = Modifier,
+    progressByItemId: Map<UUID, OfflineReadingProgressEntity> = emptyMap(),
+    onDeleteSeries: (String) -> Unit = {},
     contentPadding: PaddingValues = PaddingValues.Zero,
     selection: Set<Long> = emptySet(),
     onToggleSelection: (DownloadEntity) -> Unit = {},
 ) {
     val selectionMode = selection.isNotEmpty()
+    val grouped = remember(downloads) {
+        val books = downloads.filter { OfflineBookHelper.isOfflineBookItem(it.download.item) }
+            .groupBy { OfflineBookHelper.resolveSeriesGroup(it.download.item) }
+        val others = downloads.filterNot { OfflineBookHelper.isOfflineBookItem(it.download.item) }
+        books to others
+    }
 
     LazyColumn(
         modifier = modifier,
         contentPadding = contentPadding,
     ) {
+        grouped.first.forEach { (seriesName, seriesItems) ->
+            item(key = "series_$seriesName") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "$seriesName (${seriesItems.size})",
+                        style = MaterialTheme.typography.subtitle2,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(onClick = { onDeleteSeries(seriesName) }) {
+                        Icon(
+                            imageVector = Icons.Outlined.Delete,
+                            contentDescription = "Delete series $seriesName",
+                        )
+                    }
+                }
+            }
+
+            items(
+                seriesItems,
+                key = { it.download.id },
+            ) { downloadFiles ->
+                DownloadItem(
+                    downloadFiles = downloadFiles,
+                    progress = progressByItemId[downloadFiles.download.itemId],
+                    onOpen = { onOpen(downloadFiles.download) },
+                    onDownload = { onDownload(downloadFiles.download) },
+                    onToggleSelection = { onToggleSelection(downloadFiles.download) },
+                    isSelected = selection.contains(downloadFiles.download.id),
+                    selectionMode = selectionMode,
+                )
+            }
+        }
+
+        if (grouped.second.isNotEmpty() && grouped.first.isNotEmpty()) {
+            item(key = "header_other_media") {
+                Text(
+                    text = "Media",
+                    style = MaterialTheme.typography.subtitle2,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+            }
+        }
+
         items(
-            downloads,
+            grouped.second,
             key = { it.download.id },
         ) { downloadFiles ->
             DownloadItem(
                 downloadFiles = downloadFiles,
+                progress = null,
                 onOpen = { onOpen(downloadFiles.download) },
                 onDownload = { onDownload(downloadFiles.download) },
                 onToggleSelection = { onToggleSelection(downloadFiles.download) },
@@ -82,6 +155,7 @@ fun DownloadItem(
     onDownload: () -> Unit,
     onToggleSelection: () -> Unit,
     modifier: Modifier = Modifier,
+    progress: OfflineReadingProgressEntity? = null,
     isSelected: Boolean = false,
     selectionMode: Boolean = false,
 ) {
@@ -125,7 +199,7 @@ fun DownloadItem(
                     Checkbox(
                         checked = isSelected,
                         onCheckedChange = null,
-                        modifier = Modifier.padding(end = 8.dp)
+                        modifier = Modifier.padding(end = 8.dp),
                     )
                 }
 
@@ -142,7 +216,7 @@ fun DownloadItem(
                     modifier = Modifier.size(
                         width = 64.dp,
                         height = 64.dp,
-                    )
+                    ),
                 )
             }
         },
@@ -150,8 +224,16 @@ fun DownloadItem(
             if (download.status == DownloadStatus.DOWNLOADING || download.status == DownloadStatus.QUEUED) {
                 LinearProgressIndicator()
             } else if (isVerified) {
+                val sizeText = Formatter.formatShortFileSize(context, files.sumOf { it.size })
+                val progressSuffix = when {
+                    progress?.isCompleted == true -> " • Read"
+                    progress != null && progress.pageCount > 0 -> " • ${progress.pageIndex + 1}/${progress.pageCount}"
+                    else -> ""
+                }
+                val syncSuffix = if (progress?.pendingSync == true) " • Pending Sync" else ""
                 Text(
-                    text = Formatter.formatShortFileSize(context, files.sumOf { it.size }),
+                    text = sizeText + progressSuffix + syncSuffix,
+                    color = if (progress?.pendingSync == true) Color(0xFFFFC107) else Color.Unspecified,
                     overflow = TextOverflow.Ellipsis,
                     maxLines = 1,
                 )

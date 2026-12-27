@@ -15,6 +15,7 @@ import org.jellyfin.mobile.MainActivity
 import org.jellyfin.mobile.R
 import org.jellyfin.mobile.bridge.JavascriptCallback
 import org.jellyfin.mobile.downloads.DownloadsFragment
+import org.jellyfin.mobile.offline.OfflineReaderFragment
 import org.jellyfin.mobile.player.ui.PlayerFragment
 import org.jellyfin.mobile.player.ui.PlayerFullscreenHelper
 import org.jellyfin.mobile.settings.SettingsFragment
@@ -74,6 +75,20 @@ class ActivityEventHandler(
                 } catch (e: ActivityNotFoundException) {
                     Timber.e("openIntent: %s", e.message)
                 }
+            }
+            is ActivityEvent.OpenOfflineReader -> {
+                val args = Bundle().apply {
+                    putString(OfflineReaderFragment.ARG_ITEM_ID, event.itemId.toString())
+                    putLong(OfflineReaderFragment.ARG_SERVER_ID, event.serverId)
+                    putLong(OfflineReaderFragment.ARG_USER_ID, event.userId)
+                    putString(OfflineReaderFragment.ARG_TITLE, event.title)
+                    putString(OfflineReaderFragment.ARG_SERIES_NAME, event.seriesName)
+                    putString(OfflineReaderFragment.ARG_MODE, event.mode)
+                    putString(OfflineReaderFragment.ARG_SOURCE_URL, event.sourceUrl)
+                    putInt(OfflineReaderFragment.ARG_PAGE_INDEX, event.pageIndex)
+                    putString(OfflineReaderFragment.ARG_EPUB_CFI, event.epubCfi)
+                }
+                supportFragmentManager.addFragment<OfflineReaderFragment>(args)
             }
             is ActivityEvent.DownloadItems -> {
                 lifecycleScope.launch {

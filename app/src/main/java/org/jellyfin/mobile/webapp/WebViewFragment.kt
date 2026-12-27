@@ -32,6 +32,7 @@ import org.jellyfin.mobile.bridge.NativeInterface
 import org.jellyfin.mobile.bridge.NativePlayer
 import org.jellyfin.mobile.data.entity.ServerEntity
 import org.jellyfin.mobile.databinding.FragmentWebviewBinding
+import org.jellyfin.mobile.offline.OfflineProgressSyncManager
 import org.jellyfin.mobile.setup.ConnectFragment
 import org.jellyfin.mobile.utils.AndroidVersion
 import org.jellyfin.mobile.utils.BackPressInterceptor
@@ -58,6 +59,7 @@ class WebViewFragment : Fragment(), BackPressInterceptor, JellyfinWebChromeClien
     private val nativePlayer: NativePlayer by inject()
     private lateinit var externalPlayer: ExternalPlayer
     private val mediaSegments: MediaSegments by inject()
+    private val offlineProgressSyncManager: OfflineProgressSyncManager by inject()
 
     lateinit var server: ServerEntity
         private set
@@ -104,6 +106,9 @@ class WebViewFragment : Fragment(), BackPressInterceptor, JellyfinWebChromeClien
                     webView.fadeIn()
                 }
                 requestNoBatteryOptimizations(webViewBinding.root)
+                lifecycleScope.launch {
+                    offlineProgressSyncManager.syncPending()
+                }
             }
 
             override fun onErrorReceived() {

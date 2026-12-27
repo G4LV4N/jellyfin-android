@@ -48,9 +48,15 @@ class StorageManager(
 
         for (file in download.files) {
             if (file.status != DownloadStatus.DOWNLOADED) return false
-            val documentFile = DocumentFile.fromSingleUri(context, file.uri)
-            if (documentFile == null || !documentFile.exists() || documentFile.length() != file.size) {
-                return false
+            if (file.uri.scheme == "file") {
+                val localPath = file.uri.path ?: return false
+                val localFile = java.io.File(localPath)
+                if (!localFile.exists() || localFile.length() <= 0L) return false
+            } else {
+                val documentFile = DocumentFile.fromSingleUri(context, file.uri)
+                if (documentFile == null || !documentFile.exists() || documentFile.length() != file.size) {
+                    return false
+                }
             }
         }
 
