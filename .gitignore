@@ -8,3 +8,16 @@ build
 /captures
 .externalNativeBuild
 .cxx
+
+# Release signing secrets & packaged artifacts
+*.jks
+*.keystore
+*.pfx
+*.p12
+signing.properties
+build-number.txt
+release-package/
+releases/
+*.apk
+*.aab
+*.zip
