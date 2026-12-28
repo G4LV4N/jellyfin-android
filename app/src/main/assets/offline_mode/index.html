@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>MyJellyfin — Offline Mode</title>
+    <link rel="stylesheet" href="offline.css" />
+</head>
+<body>
+    <header class="jf-header">
+        <div class="jf-header-left">
+            <button id="btnBack" class="jf-icon-btn hidden" aria-label="Back">←</button>
+            <span class="jf-brand">MyJellyfin <span class="jf-pill">Offline</span></span>
+        </div>
+        <div class="jf-header-right">
+            <span id="pendingSyncBadge" class="jf-sync-badge hidden"></span>
+            <button id="btnSearchToggle" class="jf-icon-btn" aria-label="Search">⌕</button>
+            <button id="btnManage" class="jf-nav-btn">Manage</button>
+            <button id="btnGoOnline" class="jf-primary-btn">Go Online</button>
+        </div>
+    </header>
+
+    <div id="searchBar" class="jf-search-bar hidden">
+        <input id="searchInput" type="search" placeholder="Search offline movies, shows, books, comics, genres..." autocomplete="off" />
+        <button id="btnSearchClear" class="jf-icon-btn" aria-label="Clear">✕</button>
+    </div>
+
+    <main id="content" class="jf-main">
+        <div class="jf-empty">Loading offline library...</div>
+    </main>
+
+    <footer id="audioPlayer" class="jf-audio-bar hidden">
+        <div class="jf-audio-meta">
+            <div id="audioTitle" class="jf-audio-title">—</div>
+            <div id="audioSubtitle" class="jf-audio-subtitle">Offline Audio</div>
+        </div>
+        <audio id="audioElement" controls preload="metadata"></audio>
+        <button id="btnAudioClose" class="jf-icon-btn" aria-label="Close player">✕</button>
+    </footer>
+
+    <script src="offline.js"></script>
+</body>
+</html>

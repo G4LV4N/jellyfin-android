@@ -9,14 +9,17 @@ import androidx.room.RoomDatabase
 import androidx.room.TypeConverter
 import androidx.room.TypeConverters
 import androidx.room.migration.AutoMigrationSpec
+import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.serialization.json.Json
 import org.jellyfin.mobile.data.dao.DownloadDao
+import org.jellyfin.mobile.data.dao.OfflineMetadataDao
 import org.jellyfin.mobile.data.dao.OfflineReadingProgressDao
 import org.jellyfin.mobile.data.dao.ServerDao
 import org.jellyfin.mobile.data.dao.UserDao
 import org.jellyfin.mobile.data.entity.DownloadEntity
 import org.jellyfin.mobile.data.entity.DownloadFileEntity
+import org.jellyfin.mobile.data.entity.OfflineMetadataEntity
 import org.jellyfin.mobile.data.entity.OfflineReadingProgressEntity
 import org.jellyfin.mobile.data.entity.ServerEntity
 import org.jellyfin.mobile.data.entity.UserEntity
@@ -32,8 +35,9 @@ import java.util.UUID
         DownloadEntity::class,
         DownloadFileEntity::class,
         OfflineReadingProgressEntity::class,
+        OfflineMetadataEntity::class,
     ],
-    version = 6,
+    version = 7,
     autoMigrations = [
         AutoMigration(from = 2, to = 3),
         AutoMigration(from = 3, to = 4, spec = JellyfinDatabase.MigrateV4::class),
@@ -47,6 +51,42 @@ abstract class JellyfinDatabase : RoomDatabase() {
     abstract val userDao: UserDao
     abstract val downloadDao: DownloadDao
     abstract val offlineReadingProgressDao: OfflineReadingProgressDao
+    abstract val offlineMetadataDao: OfflineMetadataDao
+
+    companion object {
+        /**
+         * Non-destructive migration adding the offline_metadata table.
+         * Preserves all existing downloads and queued reading progress rows.
+         */
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `offline_metadata` (
+                        `item_id` TEXT NOT NULL,
+                        `library_category` TEXT NOT NULL,
+                        `item_type` TEXT NOT NULL,
+                        `parent_series_id` TEXT,
+                        `parent_series_name` TEXT,
+                        `season_name` TEXT,
+                        `season_number` INTEGER,
+                        `episode_number` INTEGER,
+                        `album_name` TEXT,
+                        `album_artist` TEXT,
+                        `sort_order` REAL,
+                        `collection_names_json` TEXT NOT NULL,
+                        `playlist_names_json` TEXT NOT NULL,
+                        `genres_json` TEXT NOT NULL,
+                        `summary` TEXT,
+                        `cover_path` TEXT,
+                        `updated_at` INTEGER NOT NULL,
+                        PRIMARY KEY(`item_id`)
+                    )
+                    """.trimIndent(),
+                )
+            }
+        }
+    }
 
     // Converters
 

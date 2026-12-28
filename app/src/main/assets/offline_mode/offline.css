@@ -1,0 +1,371 @@
+:root {
+    --jf-bg: #101010;
+    --jf-surface: #1b1b1b;
+    --jf-surface-hover: #252525;
+    --jf-border: rgba(255, 255, 255, 0.08);
+    --jf-text: #f2f2f2;
+    --jf-muted: #a6a6a6;
+    --jf-accent: #00a4dc;
+    --jf-accent-strong: #0086b5;
+    --jf-danger: #d9534f;
+    --jf-success: #46b978;
+    --jf-warn: #e5a00d;
+    --jf-radius: 10px;
+}
+
+* {
+    box-sizing: border-box;
+    -webkit-tap-highlight-color: transparent;
+}
+
+body {
+    margin: 0;
+    background: var(--jf-bg);
+    color: var(--jf-text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    padding-bottom: 92px;
+}
+
+.hidden {
+    display: none !important;
+}
+
+.jf-header {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 12px 14px;
+    background: rgba(16, 16, 16, 0.94);
+    backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--jf-border);
+}
+
+.jf-header-left,
+.jf-header-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.jf-brand {
+    font-weight: 700;
+    font-size: 16px;
+    letter-spacing: 0.2px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.jf-pill {
+    font-size: 10px;
+    font-weight: 600;
+    text-transform: uppercase;
+    padding: 2px 6px;
+    border-radius: 999px;
+    background: rgba(0, 164, 220, 0.18);
+    color: var(--jf-accent);
+}
+
+.jf-sync-badge {
+    font-size: 11px;
+    padding: 3px 8px;
+    border-radius: 999px;
+    background: rgba(229, 160, 13, 0.18);
+    color: var(--jf-warn);
+    white-space: nowrap;
+}
+
+.jf-icon-btn,
+.jf-nav-btn,
+.jf-primary-btn,
+.jf-danger-btn {
+    border: none;
+    border-radius: 8px;
+    color: var(--jf-text);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    padding: 7px 11px;
+    background: var(--jf-surface);
+}
+
+.jf-icon-btn {
+    padding: 6px 10px;
+    font-size: 16px;
+}
+
+.jf-primary-btn {
+    background: var(--jf-accent);
+    color: #fff;
+}
+
+.jf-danger-btn {
+    background: var(--jf-danger);
+    color: #fff;
+}
+
+.jf-search-bar {
+    display: flex;
+    gap: 8px;
+    padding: 10px 14px;
+    background: #141414;
+    border-bottom: 1px solid var(--jf-border);
+}
+
+.jf-search-bar input {
+    flex: 1;
+    border: 1px solid var(--jf-border);
+    border-radius: 8px;
+    padding: 9px 12px;
+    font-size: 14px;
+    background: var(--jf-surface);
+    color: var(--jf-text);
+    outline: none;
+}
+
+.jf-main {
+    padding: 14px;
+    max-width: 1200px;
+    margin: 0 auto;
+}
+
+.jf-section {
+    margin-bottom: 24px;
+}
+
+.jf-section-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 10px;
+}
+
+.jf-section-title {
+    margin: 0;
+    font-size: 17px;
+    font-weight: 650;
+}
+
+.jf-section-sub {
+    color: var(--jf-muted);
+    font-size: 12px;
+}
+
+.jf-media-bar {
+    display: flex;
+    gap: 10px;
+    overflow-x: auto;
+    padding-bottom: 6px;
+}
+
+.jf-media-tile {
+    flex: 0 0 auto;
+    min-width: 120px;
+    padding: 14px 16px;
+    border-radius: var(--jf-radius);
+    background: linear-gradient(135deg, #1f2b33, #171717);
+    border: 1px solid var(--jf-border);
+    color: var(--jf-text);
+    font-weight: 650;
+    font-size: 14px;
+    text-align: center;
+    cursor: pointer;
+}
+
+.jf-media-tile small {
+    display: block;
+    margin-top: 4px;
+    font-weight: 400;
+    color: var(--jf-muted);
+    font-size: 11px;
+}
+
+.jf-carousel {
+    display: flex;
+    gap: 12px;
+    overflow-x: auto;
+    padding-bottom: 8px;
+}
+
+.jf-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(126px, 1fr));
+    gap: 12px;
+}
+
+.jf-card {
+    flex: 0 0 132px;
+    background: var(--jf-surface);
+    border-radius: var(--jf-radius);
+    overflow: hidden;
+    border: 1px solid var(--jf-border);
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+}
+
+.jf-grid .jf-card {
+    flex: initial;
+}
+
+.jf-cover {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 2 / 3;
+    background: #222;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--jf-muted);
+    font-size: 12px;
+    overflow: hidden;
+}
+
+.jf-cover img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+.jf-badge {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    font-size: 10px;
+    font-weight: 700;
+    padding: 2px 6px;
+    border-radius: 6px;
+    background: rgba(0, 164, 220, 0.92);
+    color: #fff;
+}
+
+.jf-badge.done {
+    background: rgba(70, 185, 120, 0.92);
+}
+
+.jf-badge.sync {
+    top: auto;
+    bottom: 6px;
+    background: rgba(229, 160, 13, 0.92);
+    color: #111;
+}
+
+.jf-card-body {
+    padding: 8px;
+}
+
+.jf-card-title {
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.25;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+
+.jf-card-meta {
+    margin-top: 3px;
+    font-size: 11px;
+    color: var(--jf-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.jf-manage-summary {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px;
+    border-radius: var(--jf-radius);
+    background: var(--jf-surface);
+    border: 1px solid var(--jf-border);
+    margin-bottom: 16px;
+}
+
+.jf-manage-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 11px 12px;
+    margin-bottom: 8px;
+    border-radius: var(--jf-radius);
+    background: var(--jf-surface);
+    border: 1px solid var(--jf-border);
+}
+
+.jf-manage-row-info {
+    min-width: 0;
+    flex: 1;
+}
+
+.jf-manage-row-title {
+    font-size: 14px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.jf-manage-row-meta {
+    font-size: 12px;
+    color: var(--jf-muted);
+    margin-top: 2px;
+}
+
+.jf-manage-actions {
+    display: flex;
+    gap: 6px;
+}
+
+.jf-empty {
+    padding: 36px 16px;
+    text-align: center;
+    color: var(--jf-muted);
+}
+
+.jf-audio-bar {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 30;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 14px;
+    background: #181818;
+    border-top: 1px solid var(--jf-border);
+}
+
+.jf-audio-meta {
+    min-width: 100px;
+    max-width: 34%;
+}
+
+.jf-audio-title {
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.jf-audio-subtitle {
+    font-size: 11px;
+    color: var(--jf-muted);
+}
+
+.jf-audio-bar audio {
+    flex: 1;
+    height: 34px;
+}

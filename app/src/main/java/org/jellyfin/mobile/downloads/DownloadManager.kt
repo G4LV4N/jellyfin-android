@@ -6,12 +6,14 @@ import kotlinx.coroutines.withContext
 import org.jellyfin.mobile.app.AppPreferences
 import org.jellyfin.mobile.app.StorageManager
 import org.jellyfin.mobile.data.dao.DownloadDao
+import org.jellyfin.mobile.data.dao.OfflineMetadataDao
 import org.jellyfin.mobile.data.entity.DownloadEntity
 import org.jellyfin.mobile.data.entity.ServerEntity
 import org.jellyfin.mobile.data.entity.UserEntity
 import org.jellyfin.mobile.offline.OfflineBookDownloader
 import org.jellyfin.mobile.offline.OfflineBookHelper
 import org.jellyfin.mobile.offline.OfflineBookStorage
+import org.jellyfin.mobile.offline.OfflineLibraryOrganizer
 import org.jellyfin.sdk.api.client.ApiClient
 import org.jellyfin.sdk.api.client.extensions.itemsApi
 import org.jellyfin.sdk.model.api.ItemFields
@@ -25,6 +27,7 @@ class DownloadManager(
     private val storageManager: StorageManager,
     private val offlineBookStorage: OfflineBookStorage,
     private val offlineBookDownloader: OfflineBookDownloader,
+    private val offlineMetadataDao: OfflineMetadataDao,
 ) {
     companion object {
         /**
@@ -39,28 +42,36 @@ class DownloadManager(
         user: UserEntity,
         items: Collection<UUID>,
     ) = withContext(Dispatchers.IO) {
-        for (itemsChunk in items.chunked(ITEMS_BATCH)) {
+        var enqueuedAny = false
+        for (itemsChunk in items.distinct().chunked(ITEMS_BATCH)) {
             val existingItems = downloadDao.getDownloadsByItemIds(itemsChunk)
                 .filter { it.serverId == server.id }
                 .associateBy { it.itemId }
 
+            val missingOrIncomplete = OfflineLibraryOrganizer.filterAlreadyDownloaded(existingItems.values, itemsChunk)
+            if (missingOrIncomplete.isEmpty()) {
+                continue
+            }
+
             val response by api.itemsApi.getItems(
-                ids = itemsChunk,
-                fields = setOf(ItemFields.MEDIA_SOURCES, ItemFields.PATH),
+                ids = missingOrIncomplete,
+                fields = setOf(
+                    ItemFields.MEDIA_SOURCES,
+                    ItemFields.PATH,
+                    ItemFields.OVERVIEW,
+                    ItemFields.GENRES,
+                    ItemFields.PARENT_ID,
+                ),
             )
 
             // Sanity check, this shouldn't happen really
-            if (response.items.size != itemsChunk.size) {
-                error(
-                    "Requested ${itemsChunk.size} items but only got ${response.items.size}. Indicating one or multiple items do not exist.",
-                )
+            if (response.items.isEmpty()) {
+                continue
             }
 
             for (item in response.items) {
                 var downloadEntity = existingItems[item.id]
                 if (downloadEntity != null) {
-                    // If the item already exists we just update the local information for it and requeue it
-                    // this will force the download worker to recheck the local file in case it is missing or changed
                     downloadEntity = downloadEntity.copy(
                         item = item,
                         status = DownloadStatus.QUEUED,
@@ -68,7 +79,6 @@ class DownloadManager(
                     )
                     downloadDao.update(downloadEntity)
                 } else {
-                    // Otherwise we create a new one
                     downloadEntity = DownloadEntity(
                         serverId = server.id,
                         userId = user.id,
@@ -78,10 +88,13 @@ class DownloadManager(
                     )
                     downloadDao.insert(downloadEntity)
                 }
+
+                offlineMetadataDao.upsert(OfflineLibraryOrganizer.fromBaseItemDto(item))
+                enqueuedAny = true
             }
         }
 
-        if (!DownloadWorker.isActive(context)) {
+        if (enqueuedAny && !DownloadWorker.isActive(context)) {
             DownloadWorker.start(context, appPreferences)
         }
     }
@@ -112,6 +125,7 @@ class DownloadManager(
         val download = downloadDao.getDownload(id) ?: return@withContext
 
         downloadDao.delete(id)
+        offlineMetadataDao.deleteByItemId(download.itemId)
 
         if (download.status == DownloadStatus.DOWNLOADING) {
             DownloadWorker.restart(context, appPreferences)
@@ -145,6 +159,7 @@ class DownloadManager(
         for (download in downloads) {
             delete(download.id, deleteFiles = true)
         }
+        offlineMetadataDao.clearAll()
         offlineBookStorage.clearAll()
     }
 }

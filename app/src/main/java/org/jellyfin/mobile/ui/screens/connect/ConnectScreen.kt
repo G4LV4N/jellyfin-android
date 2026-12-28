@@ -47,7 +47,7 @@ fun ConnectScreen(
             )
             StyledTextButton(
                 onClick = { activityEventHandler.emit(ActivityEvent.OpenDownloads) },
-                text = "Offline Books & Downloads",
+                text = "Offline Mode",
             )
         }
     }

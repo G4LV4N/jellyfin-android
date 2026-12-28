@@ -15,6 +15,7 @@ import org.jellyfin.mobile.MainActivity
 import org.jellyfin.mobile.R
 import org.jellyfin.mobile.bridge.JavascriptCallback
 import org.jellyfin.mobile.downloads.DownloadsFragment
+import org.jellyfin.mobile.offline.OfflineModeFragment
 import org.jellyfin.mobile.offline.OfflineReaderFragment
 import org.jellyfin.mobile.player.ui.PlayerFragment
 import org.jellyfin.mobile.player.ui.PlayerFullscreenHelper
@@ -98,7 +99,7 @@ class ActivityEventHandler(
                 }
             }
             ActivityEvent.OpenDownloads -> {
-                supportFragmentManager.addFragment<DownloadsFragment>()
+                supportFragmentManager.addFragment<OfflineModeFragment>()
             }
             is ActivityEvent.CastMessage -> {
                 val action = event.action

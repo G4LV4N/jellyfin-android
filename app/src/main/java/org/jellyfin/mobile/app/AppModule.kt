@@ -186,7 +186,7 @@ val applicationModule = module {
     single { OfflineBookStorage(get()) }
     single { OfflineBookDownloader(get(), get(), get(), get(), get()) }
     single { OfflineProgressSyncManager(get(), get(), get()) }
-    single { DownloadManager(get(), get(), get(), get(), get(), get(), get()) }
+    single { DownloadManager(get(), get(), get(), get(), get(), get(), get(), get()) }
     single { DownloadNotificationManager(get()) }
     single { DownloadQueue(get(), get(), get(), get(), get(), get(), get()) }
     single { FileDownloader(get()) }
