@@ -63,7 +63,10 @@ data class OfflineLibraryPayload(
 )
 
 object OfflineLibraryOrganizer {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    }
 
     fun classifyCategory(item: BaseItemDto): String = when {
         OfflineBookHelper.isOfflineBookItem(item) -> {
@@ -146,8 +149,9 @@ object OfflineLibraryOrganizer {
      */
     fun buildFoldedContinueRow(downloadedCards: List<OfflineItemCard>, mode: String): List<OfflineItemCard> {
         val filtered = downloadedCards.filter { card ->
-            val isBook = card.itemType == "BOOK"
-            val isAudio = card.itemType == "AUDIO" || card.itemType == "AUDIOBOOK"
+            val isBook = card.itemType.equals("BOOK", ignoreCase = true)
+            val isAudio = card.itemType.equals("AUDIO", ignoreCase = true) ||
+                card.itemType.equals("AUDIOBOOK", ignoreCase = true)
             when (mode) {
                 "reading" -> isBook
                 "listening" -> isAudio
@@ -218,6 +222,15 @@ object OfflineLibraryOrganizer {
                 ?: classifyCategory(download.item)
 
             val isBookLike = OfflineBookHelper.isOfflineBookItem(download.item)
+            val isAudioLike = download.item.mediaType == MediaType.AUDIO ||
+                download.item.type == BaseItemKind.AUDIO ||
+                download.item.type == BaseItemKind.AUDIO_BOOK
+            val normalizedItemType = when {
+                isBookLike -> "BOOK"
+                download.item.type == BaseItemKind.AUDIO_BOOK -> "AUDIOBOOK"
+                isAudioLike -> "AUDIO"
+                else -> meta?.itemType ?: download.item.type.name
+            }
             val isCompleted = progress?.isCompleted ?: (download.item.userData?.played == true)
             val isFavorite = progress?.isFavorite ?: meta?.isFavorite ?: (download.item.userData?.isFavorite == true)
 
@@ -253,7 +266,7 @@ object OfflineLibraryOrganizer {
                 category = exactCategory,
                 libraryId = meta?.libraryId,
                 librarySortOrder = meta?.librarySortOrder ?: viewOrderByName[exactCategory.lowercase(Locale.ROOT)],
-                itemType = meta?.itemType ?: download.item.type.name,
+                itemType = normalizedItemType,
                 seriesName = meta?.parentSeriesName ?: download.item.seriesName,
                 seasonName = meta?.seasonName ?: download.item.seasonName,
                 seasonNumber = meta?.seasonNumber ?: download.item.parentIndexNumber,
