@@ -71,6 +71,22 @@ window.NativeShell = {
         window.NativeInterface.openDownloadManager();
     },
 
+    getDownloadedItemIds() {
+        try {
+            return JSON.parse(window.NativeInterface.getDownloadedItemIds() || '[]');
+        } catch (e) {
+            return [];
+        }
+    },
+
+    openOfflineItem(itemId) {
+        return window.NativeInterface.openOfflineItem(String(itemId));
+    },
+
+    deleteOfflineItem(itemId) {
+        return window.NativeInterface.deleteOfflineItem(String(itemId));
+    },
+
     openClientSettings() {
         window.NativeInterface.openClientSettings();
     },

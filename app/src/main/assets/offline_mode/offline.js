@@ -193,6 +193,14 @@
         }
     }
 
+    function isBookLike(item) {
+        return item.itemType === 'BOOK' || item.itemType === 'AUDIOBOOK';
+    }
+
+    function isSeriesLibrary(items) {
+        return items.some(i => i.seriesName && i.seriesName.trim().length > 0);
+    }
+
     function renderHome(downloaded) {
         if (downloaded.length === 0) {
             contentEl.innerHTML = `
@@ -206,7 +214,7 @@
 
         let html = '';
 
-        // Top My Media bar (only categories that have downloaded items)
+        // Top My Media bar (exact online server library names & order, hiding empty libraries)
         if (library.myMedia && library.myMedia.length > 0) {
             const tiles = library.myMedia.map(cat => {
                 const count = downloaded.filter(i => i.category === cat).length;
@@ -215,9 +223,20 @@
             html += `<section class="jf-section"><div class="jf-section-header"><h2 class="jf-section-title">My Media</h2></div><div class="jf-media-bar">${tiles}</div></section>`;
         }
 
-        const continueItems = downloaded.filter(i => i.hasProgress);
-        if (continueItems.length > 0) {
-            html += `<section class="jf-section"><div class="jf-section-header"><h2 class="jf-section-title">Continue Watching & Reading</h2></div><div class="jf-carousel">${continueItems.map(i => cardHtml(i)).join('')}</div></section>`;
+        const continueWatching = downloaded.filter(i => i.hasProgress && !isBookLike(i));
+        if (continueWatching.length > 0) {
+            html += `<section class="jf-section"><div class="jf-section-header"><h2 class="jf-section-title">Continue Watching</h2></div><div class="jf-carousel">${continueWatching.map(i => cardHtml(i)).join('')}</div></section>`;
+        }
+
+        const continueReading = downloaded.filter(i => i.hasProgress && isBookLike(i));
+        if (continueReading.length > 0) {
+            html += `<section class="jf-section"><div class="jf-section-header"><h2 class="jf-section-title">Continue Reading</h2></div><div class="jf-carousel">${continueReading.map(i => cardHtml(i)).join('')}</div></section>`;
+        }
+
+        // Cached Emby-style Home Screen rows filtered strictly to downloaded items (hiding empty rows)
+        const favorites = downloaded.filter(i => i.isFavorite);
+        if (favorites.length > 0) {
+            html += `<section class="jf-section"><div class="jf-section-header"><h2 class="jf-section-title">Favorites</h2></div><div class="jf-carousel">${favorites.map(i => cardHtml(i)).join('')}</div></section>`;
         }
 
         const recent = [...downloaded].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).slice(0, 12);
@@ -226,7 +245,7 @@
         for (const cat of library.myMedia || []) {
             const catItems = downloaded.filter(i => i.category === cat);
             if (catItems.length === 0) continue;
-            if (cat === 'TV Shows' || cat === 'Comics & Manga' || cat === 'Books') {
+            if (isSeriesLibrary(catItems)) {
                 const groups = groupBySeries(catItems);
                 const cards = groups.map(g => cardHtml(
                     { id: '', title: g.name, coverUrl: g.coverUrl, itemType: cat, category: cat },
@@ -245,7 +264,7 @@
 
     function renderCategory(category, downloaded) {
         const items = downloaded.filter(i => i.category === category);
-        if (category === 'TV Shows' || category === 'Comics & Manga' || category === 'Books') {
+        if (isSeriesLibrary(items)) {
             const groups = groupBySeries(items);
             const cards = groups.map(g => cardHtml(
                 { id: '', title: g.name, coverUrl: g.coverUrl, itemType: category, category },
@@ -265,7 +284,7 @@
             .sort((a, b) => ((a.seasonNumber || 0) - (b.seasonNumber || 0)) || ((a.sortOrder || a.episodeNumber || 0) - (b.sortOrder || b.episodeNumber || 0)) || a.title.localeCompare(b.title));
 
         let html = `<section class="jf-section"><div class="jf-section-header"><h2 class="jf-section-title">${escapeHtml(seriesName)}</h2><span class="jf-section-sub">${items.length} downloaded</span></div>`;
-        if (category === 'TV Shows') {
+        if (items.some(ep => ep.itemType === 'EPISODE')) {
             const seasons = new Map();
             for (const ep of items) {
                 const key = ep.seasonName || (ep.seasonNumber != null ? `Season ${ep.seasonNumber}` : 'Episodes');

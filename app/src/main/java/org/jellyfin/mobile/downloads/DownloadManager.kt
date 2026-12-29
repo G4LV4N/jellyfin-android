@@ -14,6 +14,10 @@ import org.jellyfin.mobile.offline.OfflineBookDownloader
 import org.jellyfin.mobile.offline.OfflineBookHelper
 import org.jellyfin.mobile.offline.OfflineBookStorage
 import org.jellyfin.mobile.offline.OfflineLibraryOrganizer
+import org.jellyfin.mobile.offline.OfflineMetadataBackfillManager
+import org.jellyfin.mobile.webapp.WebappFunctionChannel
+import org.koin.core.component.KoinComponent
+import org.koin.core.component.get
 import org.jellyfin.sdk.api.client.ApiClient
 import org.jellyfin.sdk.api.client.extensions.itemsApi
 import org.jellyfin.sdk.model.api.ItemFields
@@ -28,7 +32,7 @@ class DownloadManager(
     private val offlineBookStorage: OfflineBookStorage,
     private val offlineBookDownloader: OfflineBookDownloader,
     private val offlineMetadataDao: OfflineMetadataDao,
-) {
+) : KoinComponent {
     companion object {
         /**
          * How many items can be processed at once in [enqueueItems]. If more items are enqueued at once they will be
@@ -89,7 +93,10 @@ class DownloadManager(
                     downloadDao.insert(downloadEntity)
                 }
 
-                offlineMetadataDao.upsert(OfflineLibraryOrganizer.fromBaseItemDto(item))
+                offlineMetadataDao.upsert(
+                    runCatching { get<OfflineMetadataBackfillManager>().backfillSingleItem(api, item, user.id) }
+                        .getOrElse { OfflineLibraryOrganizer.fromBaseItemDto(item) },
+                )
                 enqueuedAny = true
             }
         }
@@ -140,6 +147,7 @@ class DownloadManager(
             storageLocation?.findFile(download.path)?.delete()
                 ?: storageLocation?.findFile(folderName)?.delete()
         }
+        runCatching { get<WebappFunctionChannel>().notifyDownloadsChanged() }
     }
 
     suspend fun enqueueSeries(
@@ -161,5 +169,6 @@ class DownloadManager(
         }
         offlineMetadataDao.clearAll()
         offlineBookStorage.clearAll()
+        runCatching { get<WebappFunctionChannel>().notifyDownloadsChanged() }
     }
 }

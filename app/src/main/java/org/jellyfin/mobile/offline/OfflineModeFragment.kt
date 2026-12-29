@@ -25,8 +25,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.jellyfin.mobile.app.StorageManager
 import org.jellyfin.mobile.data.dao.DownloadDao
+import org.jellyfin.mobile.data.dao.OfflineHomeSnapshotDao
 import org.jellyfin.mobile.data.dao.OfflineMetadataDao
 import org.jellyfin.mobile.data.dao.OfflineReadingProgressDao
+import org.jellyfin.mobile.webapp.WebappFunctionChannel
 import org.jellyfin.mobile.downloads.DownloadFileType
 import org.jellyfin.mobile.downloads.DownloadManager
 import org.jellyfin.mobile.downloads.DownloadsViewModel
@@ -45,10 +47,12 @@ import java.util.UUID
 class OfflineModeFragment : Fragment(), BackPressInterceptor {
     private val downloadDao: DownloadDao by inject()
     private val metadataDao: OfflineMetadataDao by inject()
+    private val snapshotDao: OfflineHomeSnapshotDao by inject()
     private val progressDao: OfflineReadingProgressDao by inject()
     private val downloadManager: DownloadManager by inject()
     private val storageManager: StorageManager by inject()
     private val offlineBookStorage: OfflineBookStorage by inject()
+    private val webappFunctionChannel: WebappFunctionChannel by inject()
     private val downloadsViewModel: DownloadsViewModel by viewModels()
 
     private var webView: WebView? = null
@@ -129,6 +133,7 @@ class OfflineModeFragment : Fragment(), BackPressInterceptor {
     }
 
     private fun exitOfflineMode() {
+        webappFunctionChannel.refreshHome()
         if (isAdded && !parentFragmentManager.isStateSaved) {
             parentFragmentManager.popBackStackImmediate()
         }
@@ -159,12 +164,14 @@ class OfflineModeFragment : Fragment(), BackPressInterceptor {
                 }
             }
 
+            val homeSnapshot = snapshotDao.getLatest()
             val payload = OfflineLibraryOrganizer.buildPayload(
                 downloads = downloads,
                 metadataById = metadataById,
                 progressById = progressById,
                 sizeByDownloadId = sizeByDownloadId,
                 coverUrlByDownloadId = coverUrlByDownloadId,
+                homeSnapshot = homeSnapshot,
             )
             OfflineLibraryOrganizer.encodePayload(payload)
         }

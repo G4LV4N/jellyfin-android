@@ -36,6 +36,7 @@ import org.jellyfin.mobile.downloads.FileDownloader
 import org.jellyfin.mobile.events.ActivityEventHandler
 import org.jellyfin.mobile.offline.OfflineBookDownloader
 import org.jellyfin.mobile.offline.OfflineBookStorage
+import org.jellyfin.mobile.offline.OfflineMetadataBackfillManager
 import org.jellyfin.mobile.offline.OfflineProgressSyncManager
 import org.jellyfin.mobile.offline.OfflineReaderFragment
 import org.jellyfin.mobile.player.deviceprofile.DeviceProfileBuilder
@@ -186,6 +187,7 @@ val applicationModule = module {
     single { OfflineBookStorage(get()) }
     single { OfflineBookDownloader(get(), get(), get(), get(), get()) }
     single { OfflineProgressSyncManager(get(), get(), get()) }
+    single { OfflineMetadataBackfillManager(get(), get(), get(), get(), get()) }
     single { DownloadManager(get(), get(), get(), get(), get(), get(), get(), get()) }
     single { DownloadNotificationManager(get()) }
     single { DownloadQueue(get(), get(), get(), get(), get(), get(), get()) }

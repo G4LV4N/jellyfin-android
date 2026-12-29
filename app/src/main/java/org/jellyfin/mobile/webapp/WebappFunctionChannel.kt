@@ -23,6 +23,17 @@ class WebappFunctionChannel {
 
     fun seekTo(pos: Long) = call("$PLAYBACK_MANAGER.seekMs($pos);")
     fun goBack() = call("$NAVIGATION_HELPER.goBack();")
+    fun notifyDownloadsChanged() = call("window.dispatchEvent(new CustomEvent('myjellyfin-downloads-changed'));")
+    fun refreshHome() = call(
+        "(function(){" +
+            "window.dispatchEvent(new CustomEvent('myjellyfin-refresh-home'));" +
+            "var active=document.querySelector('.page:not(.hide) .sections');" +
+            "if(active && window.Events){try{window.Events.trigger(document,'viewshow');}catch(e){}}" +
+            "if(window.location && /home/i.test(window.location.hash||'')){" +
+            "try{document.dispatchEvent(new CustomEvent('myjellyfin-home-dirty'));}catch(e){}" +
+            "}" +
+            "})();",
+    )
 
     companion object {
         private const val NAVIGATION_HELPER = "window.NavigationHelper"

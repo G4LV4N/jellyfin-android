@@ -3,6 +3,7 @@ package org.jellyfin.mobile.offline
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import org.jellyfin.mobile.data.entity.DownloadEntity
+import org.jellyfin.mobile.data.entity.OfflineHomeSnapshotEntity
 import org.jellyfin.mobile.data.entity.OfflineMetadataEntity
 import org.jellyfin.mobile.data.entity.OfflineReadingProgressEntity
 import org.jellyfin.mobile.downloads.DownloadStatus
@@ -18,6 +19,8 @@ data class OfflineItemCard(
     val downloadId: Long,
     val title: String,
     val category: String,
+    val libraryId: String? = null,
+    val librarySortOrder: Int? = null,
     val itemType: String,
     val seriesName: String? = null,
     val seasonName: String? = null,
@@ -27,14 +30,21 @@ data class OfflineItemCard(
     val sortOrder: Double? = null,
     val summary: String? = null,
     val genres: List<String> = emptyList(),
+    val tags: List<String> = emptyList(),
     val collections: List<String> = emptyList(),
     val playlists: List<String> = emptyList(),
+    val premiereDate: String? = null,
+    val dateAdded: String? = null,
+    val readingDirection: String? = null,
+    val isFavorite: Boolean = false,
     val coverUrl: String? = null,
     val status: String,
     val sizeBytes: Long = 0L,
     val createdAt: Long = 0L,
     val isWatchedOrRead: Boolean = false,
     val hasProgress: Boolean = false,
+    val positionTicks: Long = 0L,
+    val durationTicks: Long = 0L,
     val progressLabel: String? = null,
     val pendingSync: Boolean = false,
 )
@@ -42,6 +52,7 @@ data class OfflineItemCard(
 @Serializable
 data class OfflineLibraryPayload(
     val myMedia: List<String>,
+    val sections: List<CachedHomeSection> = emptyList(),
     val items: List<OfflineItemCard>,
     val pendingSyncCount: Int,
     val totalBytes: Long,
@@ -50,6 +61,10 @@ data class OfflineLibraryPayload(
 object OfflineLibraryOrganizer {
     private val json = Json { ignoreUnknownKeys = true }
 
+    /**
+     * Fallback category classification ONLY used for legacy downloads whose exact server
+     * library name has not yet been backfilled via OfflineMetadataBackfillManager.
+     */
     fun classifyCategory(item: BaseItemDto): String = when {
         OfflineBookHelper.isOfflineBookItem(item) -> {
             when (OfflineBookHelper.classifyFormat(item)) {
@@ -92,13 +107,13 @@ object OfflineLibraryOrganizer {
             summary = item.overview?.takeIf { it.isNotBlank() },
             coverPath = coverPath,
             updatedAt = System.currentTimeMillis(),
+            premiereDate = item.premiereDate?.toString(),
+            dateAdded = item.dateCreated?.toString(),
+            tagsJson = json.encodeToString(item.tags.orEmpty().distinct()),
+            isFavorite = item.userData?.isFavorite == true,
         )
     }
 
-    /**
-     * Returns only item IDs that are not already fully downloaded on this server,
-     * preventing duplicate downloads when queueing containers or multi-selections.
-     */
     fun filterAlreadyDownloaded(
         existingDownloads: Collection<DownloadEntity>,
         incomingIds: Collection<UUID>,
@@ -115,24 +130,61 @@ object OfflineLibraryOrganizer {
         return runCatching { json.decodeFromString<List<String>>(raw) }.getOrDefault(emptyList())
     }
 
+    fun decodeViews(raw: String?): List<CachedLibraryView> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching { json.decodeFromString<List<CachedLibraryView>>(raw) }.getOrDefault(emptyList())
+    }
+
+    fun decodeSections(raw: String?): List<CachedHomeSection> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching { json.decodeFromString<List<CachedHomeSection>>(raw) }.getOrDefault(emptyList())
+    }
+
     fun buildPayload(
         downloads: List<DownloadEntity>,
         metadataById: Map<UUID, OfflineMetadataEntity>,
         progressById: Map<UUID, OfflineReadingProgressEntity>,
         sizeByDownloadId: Map<Long, Long>,
         coverUrlByDownloadId: Map<Long, String?>,
+        homeSnapshot: OfflineHomeSnapshotEntity? = null,
     ): OfflineLibraryPayload {
+        val cachedViews = decodeViews(homeSnapshot?.viewsJson)
+        val hiddenViewIds = cachedViews.filter { it.hidden }.map { it.id.replace("-", "").lowercase() }.toSet()
+        val viewOrderByName = cachedViews.associate { it.name.lowercase(Locale.ROOT) to it.sortOrder }
+
         val cards = downloads.map { download ->
             val meta = metadataById[download.itemId]
             val progress = progressById[download.itemId]
-            val category = meta?.libraryCategory ?: classifyCategory(download.item)
+
+            // ALWAYS prefer the exact online server library name (e.g., "Manga") over fallback guessing!
+            val exactCategory = meta?.libraryName?.takeIf { it.isNotBlank() }
+                ?: meta?.libraryCategory?.takeIf { it.isNotBlank() }
+                ?: classifyCategory(download.item)
+
+            val isBookLike = OfflineBookHelper.isOfflineBookItem(download.item)
             val isCompleted = progress?.isCompleted == true || download.item.userData?.played == true
-            val hasPartialProgress = (progress != null && !progress.isCompleted && (progress.pageIndex > 0 || !progress.epubCfi.isNullOrBlank())) ||
-                (download.item.userData?.playbackPositionTicks ?: 0L) > 0L
+            val effectiveTicks = when {
+                progress != null && progress.positionTicks > 0L -> progress.positionTicks
+                progress != null && progress.pageIndex > 0 -> progress.pageIndex * OfflineProgressPolicy.BOOK_PAGE_TICKS_FACTOR
+                else -> download.item.userData?.playbackPositionTicks ?: 0L
+            }
+            val effectiveDuration = when {
+                progress != null && progress.durationTicks > 0L -> progress.durationTicks
+                else -> download.item.runTimeTicks ?: 0L
+            }
+            val hasPartialProgress = !isCompleted && (
+                (progress != null && (progress.pageIndex > 0 || !progress.epubCfi.isNullOrBlank() || progress.positionTicks > 0L)) ||
+                    effectiveTicks > 0L
+                )
+
             val progressLabel = when {
-                progress != null && progress.isCompleted -> "Read"
-                progress != null && progress.pageIndex > 0 -> "Page ${progress.pageIndex + 1}"
-                download.item.userData?.played == true -> "Watched"
+                isCompleted -> if (isBookLike) "Read" else "Watched"
+                isBookLike && progress != null && progress.pageIndex > 0 -> "Page ${progress.pageIndex + 1}"
+                !isBookLike && effectiveTicks > 0L && effectiveDuration > 0L -> {
+                    val pct = ((effectiveTicks.toDouble() / effectiveDuration.toDouble()) * 100.0).toInt().coerceIn(1, 99)
+                    "$pct%"
+                }
+                effectiveTicks > 0L -> "In Progress"
                 else -> null
             }
 
@@ -140,7 +192,9 @@ object OfflineLibraryOrganizer {
                 id = download.itemId.toString(),
                 downloadId = download.id,
                 title = download.item.name ?: download.path,
-                category = category,
+                category = exactCategory,
+                libraryId = meta?.libraryId,
+                librarySortOrder = meta?.librarySortOrder ?: viewOrderByName[exactCategory.lowercase(Locale.ROOT)],
                 itemType = meta?.itemType ?: download.item.type.name,
                 seriesName = meta?.parentSeriesName ?: download.item.seriesName,
                 seasonName = meta?.seasonName ?: download.item.seasonName,
@@ -150,28 +204,51 @@ object OfflineLibraryOrganizer {
                 sortOrder = meta?.sortOrder ?: download.item.indexNumber?.toDouble(),
                 summary = meta?.summary ?: download.item.overview,
                 genres = meta?.let { decodeStringList(it.genresJson) } ?: download.item.genres.orEmpty(),
+                tags = meta?.let { decodeStringList(it.tagsJson) } ?: download.item.tags.orEmpty(),
                 collections = meta?.let { decodeStringList(it.collectionNamesJson) }.orEmpty(),
                 playlists = meta?.let { decodeStringList(it.playlistNamesJson) }.orEmpty(),
+                premiereDate = meta?.premiereDate ?: download.item.premiereDate?.toString(),
+                dateAdded = meta?.dateAdded ?: download.item.dateCreated?.toString(),
+                readingDirection = meta?.readingDirection,
+                isFavorite = meta?.isFavorite ?: (download.item.userData?.isFavorite == true),
                 coverUrl = coverUrlByDownloadId[download.id] ?: meta?.coverPath,
                 status = download.status.name,
                 sizeBytes = sizeByDownloadId[download.id] ?: 0L,
                 createdAt = download.createdAt,
                 isWatchedOrRead = isCompleted,
                 hasProgress = hasPartialProgress,
+                positionTicks = effectiveTicks,
+                durationTicks = effectiveDuration,
                 progressLabel = progressLabel,
                 pendingSync = progress?.pendingSync == true,
             )
         }
 
-        val categoryOrder = listOf("Movies", "TV Shows", "Comics & Manga", "Books", "Music", "Other")
-        val presentCategories = cards
-            .filter { it.status == DownloadStatus.DOWNLOADED.name }
-            .map { it.category }
-            .toSet()
-        val myMedia = categoryOrder.filter { it in presentCategories }
+        val downloadedCards = cards.filter { it.status == DownloadStatus.DOWNLOADED.name }
+
+        // Build My Media bar using ONLY libraries that actually have downloaded items,
+        // respecting exact server order and hiding folders marked hidden in HomeLayout snapshot.
+        val visiblePresent = downloadedCards
+            .filter { card ->
+                val normLibId = card.libraryId?.replace("-", "")?.lowercase()
+                normLibId == null || normLibId !in hiddenViewIds
+            }
+            .groupBy { it.category }
+
+        val fallbackOrder = listOf("Movies", "TV Shows", "Comics & Manga", "Books", "Music", "Other")
+        val myMedia = visiblePresent.keys.sortedWith(
+            compareBy<String>(
+                { cat -> viewOrderByName[cat.lowercase(Locale.ROOT)] ?: visiblePresent[cat]?.firstNotNullOfOrNull { it.librarySortOrder } ?: Int.MAX_VALUE },
+                { cat -> fallbackOrder.indexOf(cat).let { if (it == -1) 99 else it } },
+                { it.lowercase(Locale.ROOT) },
+            ),
+        )
+
+        val cachedSections = decodeSections(homeSnapshot?.sectionsJson).filter { it.enabled }
 
         return OfflineLibraryPayload(
             myMedia = myMedia,
+            sections = cachedSections,
             items = cards,
             pendingSyncCount = progressById.values.count { it.pendingSync },
             totalBytes = sizeByDownloadId.values.sum(),
@@ -185,8 +262,10 @@ object OfflineLibraryOrganizer {
             card.title.lowercase(Locale.ROOT).contains(needle) ||
                 card.seriesName?.lowercase(Locale.ROOT)?.contains(needle) == true ||
                 card.albumName?.lowercase(Locale.ROOT)?.contains(needle) == true ||
+                card.category.lowercase(Locale.ROOT).contains(needle) ||
                 card.summary?.lowercase(Locale.ROOT)?.contains(needle) == true ||
                 card.genres.any { it.lowercase(Locale.ROOT).contains(needle) } ||
+                card.tags.any { it.lowercase(Locale.ROOT).contains(needle) } ||
                 card.collections.any { it.lowercase(Locale.ROOT).contains(needle) } ||
                 card.playlists.any { it.lowercase(Locale.ROOT).contains(needle) }
         }

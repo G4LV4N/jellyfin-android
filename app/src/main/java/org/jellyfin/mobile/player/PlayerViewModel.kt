@@ -47,7 +47,11 @@ import org.jellyfin.mobile.player.mediasegments.MediaSegmentRepository
 import org.jellyfin.mobile.player.queue.QueueManager
 import org.jellyfin.mobile.player.source.JellyfinMediaSource
 import org.jellyfin.mobile.player.source.RemoteJellyfinMediaSource
+import org.jellyfin.mobile.data.dao.DownloadDao
+import org.jellyfin.mobile.offline.OfflineProgressSyncManager
+import org.jellyfin.mobile.player.source.LocalJellyfinMediaSource
 import org.jellyfin.mobile.player.ui.DecoderType
+import org.jellyfin.mobile.webapp.WebappFunctionChannel
 import org.jellyfin.mobile.player.ui.DisplayPreferences
 import org.jellyfin.mobile.player.ui.PlayState
 import org.jellyfin.mobile.player.ui.playermenuhelper.PlayerMenuHelper
@@ -103,6 +107,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
     private val userApi: UserApi = apiClient.userApi
 
     private val appPreferences: AppPreferences by inject()
+    private val downloadDao: DownloadDao by inject()
+    private val progressSyncManager: OfflineProgressSyncManager by inject()
+    private val webappFunctionChannel: WebappFunctionChannel by inject()
     private val lifecycleObserver = PlayerLifecycleObserver(this)
     private val audioManager: AudioManager by lazy { getApplication<Application>().getSystemService()!! }
     val notificationHelper: PlayerNotificationHelper by lazy { PlayerNotificationHelper(this) }
@@ -435,57 +442,125 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
         }
     }
 
+    fun flushProgressOnBackground() {
+        val player = playerOrNull ?: return
+        viewModelScope.launch {
+            player.reportPlaybackState()
+        }
+    }
+
     private suspend fun Player.reportPlaybackState() {
-        val mediaSource = mediaSourceOrNull as? RemoteJellyfinMediaSource ?: return
+        val currentSource = mediaSourceOrNull ?: return
         val playbackPosition = currentPosition.milliseconds
-        if (playbackState != Player.STATE_ENDED) {
-            val stream = AudioManager.STREAM_MUSIC
-            val volumeRange = audioManager.getVolumeRange(stream)
-            val currentVolume = audioManager.getStreamVolume(stream)
-            val isPaused = !isPlaying
-            try {
-                withContext(Dispatchers.IO) {
-                    playStateApi.reportPlaybackProgress(
-                        PlaybackProgressInfo(
-                            itemId = mediaSource.itemId,
-                            playMethod = mediaSource.playMethod,
-                            playSessionId = mediaSource.playSessionId,
-                            liveStreamId = mediaSource.liveStreamId,
-                            audioStreamIndex = mediaSource.selectedAudioStream?.index,
-                            subtitleStreamIndex = mediaSource.selectedSubtitleStream?.index,
-                            isPaused = isPaused,
-                            isMuted = false,
-                            canSeek = true,
-                            positionTicks = playbackPosition.inWholeTicks,
-                            volumeLevel = (currentVolume - volumeRange.first) * Constants.PERCENT_MAX / volumeRange.width,
-                            repeatMode = RepeatMode.REPEAT_NONE,
-                            playbackOrder = PlaybackOrder.DEFAULT,
-                        ),
-                    )
-                }
-            } catch (e: ApiClientException) {
-                Timber.e(e, "Failed to report playback progress")
+        if (playbackState == Player.STATE_ENDED) return
+
+        val positionTicks = playbackPosition.inWholeTicks
+        val durationTicks = currentSource.runTime.inWholeTicks
+
+        if (currentSource is LocalJellyfinMediaSource) {
+            val download = withContext(Dispatchers.IO) { downloadDao.getDownloadByItemId(currentSource.itemId) }
+            if (download != null) {
+                progressSyncManager.recordMediaProgress(
+                    itemId = currentSource.itemId,
+                    serverId = download.serverId,
+                    userId = download.userId,
+                    mediaType = "Video",
+                    positionTicks = positionTicks,
+                    durationTicks = durationTicks,
+                    explicitCompleted = false,
+                    pendingSync = true,
+                )
             }
+            return
+        }
+
+        val mediaSource = currentSource as? RemoteJellyfinMediaSource ?: return
+        val stream = AudioManager.STREAM_MUSIC
+        val volumeRange = audioManager.getVolumeRange(stream)
+        val currentVolume = audioManager.getStreamVolume(stream)
+        val isPaused = !isPlaying
+        var onlineReported = false
+        try {
+            withContext(Dispatchers.IO) {
+                playStateApi.reportPlaybackProgress(
+                    PlaybackProgressInfo(
+                        itemId = mediaSource.itemId,
+                        mediaSourceId = mediaSource.id,
+                        playMethod = mediaSource.playMethod,
+                        playSessionId = mediaSource.playSessionId,
+                        liveStreamId = mediaSource.liveStreamId,
+                        audioStreamIndex = mediaSource.selectedAudioStream?.index,
+                        subtitleStreamIndex = mediaSource.selectedSubtitleStream?.index,
+                        isPaused = isPaused,
+                        isMuted = false,
+                        canSeek = true,
+                        positionTicks = positionTicks,
+                        volumeLevel = (currentVolume - volumeRange.first) * Constants.PERCENT_MAX / volumeRange.width,
+                        repeatMode = RepeatMode.REPEAT_NONE,
+                        playbackOrder = PlaybackOrder.DEFAULT,
+                    ),
+                )
+            }
+            onlineReported = true
+        } catch (e: ApiClientException) {
+            Timber.e(e, "Failed to report playback progress")
+        }
+
+        val download = withContext(Dispatchers.IO) { downloadDao.getDownloadByItemId(mediaSource.itemId) }
+        if (download != null) {
+            progressSyncManager.recordMediaProgress(
+                itemId = mediaSource.itemId,
+                serverId = download.serverId,
+                userId = download.userId,
+                mediaType = "Video",
+                positionTicks = positionTicks,
+                durationTicks = durationTicks,
+                explicitCompleted = false,
+                pendingSync = !onlineReported,
+            )
         }
     }
 
     private fun reportPlaybackStop() {
-        val mediaSource = mediaSourceOrNull as? RemoteJellyfinMediaSource ?: return
+        val currentSource = mediaSourceOrNull ?: return
         val player = playerOrNull ?: return
         val hasFinished = player.playbackState == Player.STATE_ENDED
+        val durationTicks = currentSource.runTime.inWholeTicks
         val lastPositionTicks = when {
-            hasFinished -> mediaSource.runTime.inWholeTicks
+            hasFinished -> durationTicks
             else -> player.currentPosition.milliseconds.inWholeTicks
         }
 
         // viewModelScope may already be cancelled at this point, so we need to fallback
         CoroutineScope(Dispatchers.Main).launch {
+            if (currentSource is LocalJellyfinMediaSource) {
+                val download = withContext(Dispatchers.IO) { downloadDao.getDownloadByItemId(currentSource.itemId) }
+                if (download != null) {
+                    progressSyncManager.recordMediaProgress(
+                        itemId = currentSource.itemId,
+                        serverId = download.serverId,
+                        userId = download.userId,
+                        mediaType = "Video",
+                        positionTicks = lastPositionTicks,
+                        durationTicks = durationTicks,
+                        explicitCompleted = hasFinished,
+                        pendingSync = true,
+                    )
+                    runCatching { progressSyncManager.syncPending() }
+                }
+                webappFunctionChannel.refreshHome()
+                return@launch
+            }
+
+            val mediaSource = currentSource as? RemoteJellyfinMediaSource ?: return@launch
+            var onlineReported = false
             try {
                 // Report stopped playback
                 withContext(Dispatchers.IO) {
                     playStateApi.reportPlaybackStopped(
                         PlaybackStopInfo(
                             itemId = mediaSource.itemId,
+                            mediaSourceId = mediaSource.id,
                             positionTicks = lastPositionTicks,
                             playSessionId = mediaSource.playSessionId,
                             liveStreamId = mediaSource.liveStreamId,
@@ -493,6 +568,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
                         ),
                     )
                 }
+                onlineReported = true
 
                 // Mark video as watched if playback finished
                 if (hasFinished) {
@@ -506,6 +582,22 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
             } catch (e: ApiClientException) {
                 Timber.e(e, "Failed to report playback stop")
             }
+
+            val download = withContext(Dispatchers.IO) { downloadDao.getDownloadByItemId(mediaSource.itemId) }
+            if (download != null) {
+                progressSyncManager.recordMediaProgress(
+                    itemId = mediaSource.itemId,
+                    serverId = download.serverId,
+                    userId = download.userId,
+                    mediaType = "Video",
+                    positionTicks = lastPositionTicks,
+                    durationTicks = durationTicks,
+                    explicitCompleted = hasFinished,
+                    pendingSync = !onlineReported,
+                )
+            }
+
+            webappFunctionChannel.refreshHome()
         }
     }
 

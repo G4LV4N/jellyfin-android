@@ -37,4 +37,15 @@ data class OfflineMetadataEntity(
     @ColumnInfo(name = "summary") val summary: String? = null,
     @ColumnInfo(name = "cover_path") val coverPath: String? = null,
     @ColumnInfo(name = "updated_at") val updatedAt: Long = System.currentTimeMillis(),
+
+    // Added in MIGRATION_7_8 (non-destructive) so Offline Mode mirrors exact online server library names & layout.
+    @ColumnInfo(name = "library_id") val libraryId: String? = null,
+    @ColumnInfo(name = "library_name") val libraryName: String? = null,
+    @ColumnInfo(name = "library_collection_type") val libraryCollectionType: String? = null,
+    @ColumnInfo(name = "library_sort_order") val librarySortOrder: Int? = null,
+    @ColumnInfo(name = "premiere_date") val premiereDate: String? = null,
+    @ColumnInfo(name = "date_added") val dateAdded: String? = null,
+    @ColumnInfo(name = "tags_json") val tagsJson: String = "[]",
+    @ColumnInfo(name = "reading_direction") val readingDirection: String? = null,
+    @ColumnInfo(name = "is_favorite") val isFavorite: Boolean = false,
 )

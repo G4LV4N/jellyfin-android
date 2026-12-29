@@ -111,6 +111,10 @@
         } catch (_) {}
     }
 
+    window.__offlineReaderFlushProgress = function () {
+        reportProgress(false);
+    };
+
     function applyComicClasses(stage) {
         stage.classList.remove('fit-screen', 'fit-width', 'fit-height', 'fit-original', 'spread', 'webtoon');
         if (state.prefs.direction === 'webtoon') {

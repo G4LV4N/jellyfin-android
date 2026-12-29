@@ -23,6 +23,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.jellyfin.mobile.app.StorageManager
 import org.jellyfin.mobile.utils.BackPressInterceptor
+import org.jellyfin.mobile.webapp.WebappFunctionChannel
 import org.koin.android.ext.android.inject
 import java.io.FileInputStream
 import java.util.UUID
@@ -38,6 +39,7 @@ class OfflineReaderFragment : Fragment(), BackPressInterceptor {
     private val offlineStorage: OfflineBookStorage by inject()
     private val storageManager: StorageManager by inject()
     private val progressSyncManager: OfflineProgressSyncManager by inject()
+    private val webappFunctionChannel: WebappFunctionChannel by inject()
 
     private var webView: WebView? = null
     private lateinit var itemId: UUID
@@ -124,6 +126,16 @@ class OfflineReaderFragment : Fragment(), BackPressInterceptor {
         return true
     }
 
+    override fun onPause() {
+        webView?.evaluateJavascript("window.__offlineReaderFlushProgress && window.__offlineReaderFlushProgress();", null)
+        super.onPause()
+    }
+
+    override fun onStop() {
+        webView?.evaluateJavascript("window.__offlineReaderFlushProgress && window.__offlineReaderFlushProgress();", null)
+        super.onStop()
+    }
+
     override fun onDestroyView() {
         webView?.apply {
             removeJavascriptInterface("OfflineReaderBridge")
@@ -135,6 +147,7 @@ class OfflineReaderFragment : Fragment(), BackPressInterceptor {
     }
 
     private fun closeReader() {
+        webappFunctionChannel.refreshHome()
         if (isAdded && !parentFragmentManager.isStateSaved) {
             parentFragmentManager.popBackStackImmediate()
         }

@@ -6,8 +6,13 @@ import android.content.Intent
 import android.media.session.PlaybackState
 import android.webkit.JavascriptInterface
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
@@ -16,6 +21,8 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import org.jellyfin.mobile.BuildConfig
+import org.jellyfin.mobile.data.dao.DownloadDao
+import org.jellyfin.mobile.downloads.DownloadStatus
 import org.jellyfin.mobile.events.ActivityEvent
 import org.jellyfin.mobile.events.ActivityEventHandler
 import org.jellyfin.mobile.player.deviceprofile.DeviceProfileBuilder
@@ -166,6 +173,41 @@ class NativeInterface(private val context: Context) : KoinComponent {
     @JavascriptInterface
     fun openDownloadManager() {
         emitEvent(ActivityEvent.OpenDownloads)
+    }
+
+    /**
+     * Read-only device-local list of item UUIDs currently downloaded on THIS Android device.
+     * Used by jellyfin-web to highlight Download buttons in red only on the device holding the file.
+     */
+    @JavascriptInterface
+    fun getDownloadedItemIds(): String = try {
+        val downloadDao: DownloadDao = get()
+        val ids = runBlocking(Dispatchers.IO) {
+            downloadDao.getAllDownloads().first()
+                .filter { it.status == DownloadStatus.DOWNLOADED }
+                .map { it.itemId.toString() }
+                .distinct()
+        }
+        buildJsonArray {
+            ids.forEach { add(JsonPrimitive(it)) }
+        }.toString()
+    } catch (e: Exception) {
+        Timber.w(e, "Failed to read downloaded item IDs")
+        "[]"
+    }
+
+    @JavascriptInterface
+    fun openOfflineItem(itemId: String): Boolean {
+        val uuid = runCatching { itemId.toUUID() }.getOrNull() ?: return false
+        emitEvent(ActivityEvent.OpenOfflineItem(uuid))
+        return true
+    }
+
+    @JavascriptInterface
+    fun deleteOfflineItem(itemId: String): Boolean {
+        val uuid = runCatching { itemId.toUUID() }.getOrNull() ?: return false
+        emitEvent(ActivityEvent.DeleteOfflineItem(uuid))
+        return true
     }
 
     @JavascriptInterface

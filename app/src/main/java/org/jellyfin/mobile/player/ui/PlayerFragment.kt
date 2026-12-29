@@ -419,6 +419,7 @@ class PlayerFragment : Fragment(), BackPressInterceptor {
 
     override fun onStop() {
         super.onStop()
+        viewModel.flushProgressOnBackground()
         orientationListener.disable()
     }
 

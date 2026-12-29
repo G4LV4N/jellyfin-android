@@ -13,6 +13,9 @@ import org.jellyfin.mobile.data.entity.DownloadFileEntity
 import org.jellyfin.mobile.data.entity.DownloadFiles
 import org.jellyfin.mobile.offline.OfflineBookDownloader
 import org.jellyfin.mobile.offline.OfflineBookHelper
+import org.jellyfin.mobile.webapp.WebappFunctionChannel
+import org.koin.core.component.KoinComponent
+import org.koin.core.component.get
 import org.jellyfin.sdk.api.client.ApiClient
 import org.jellyfin.sdk.api.client.extensions.imageApi
 import org.jellyfin.sdk.api.client.extensions.libraryApi
@@ -29,7 +32,7 @@ class DownloadQueue(
     private val storageManager: StorageManager,
     private val offlineBookDownloader: OfflineBookDownloader,
     okHttpClient: OkHttpClient,
-) {
+) : KoinComponent {
     private data class QueuedFile(val file: DownloadFileEntity, val remoteUri: Uri)
 
     private val _downloader = FileDownloader(okHttpClient)
@@ -78,6 +81,7 @@ class DownloadQueue(
 
             notificationProgressCallback.onEnd()
             downloadDao.update(downloadWithFiles.download.copy(status = DownloadStatus.DOWNLOADED))
+            runCatching { get<WebappFunctionChannel>().notifyDownloadsChanged() }
         } catch (e: CancellationException) {
             // The download could've been canceled by the app, in which case we need to refresh it before making changes
             val download = downloadDao.getDownload(downloadWithFiles.download.id)

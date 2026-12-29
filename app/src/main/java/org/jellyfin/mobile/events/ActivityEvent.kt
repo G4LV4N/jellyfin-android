@@ -23,6 +23,8 @@ sealed class ActivityEvent {
         val contentUri: String = "",
     ) : ActivityEvent()
     class DownloadItems(val itemIds: Collection<UUID>) : ActivityEvent()
+    class OpenOfflineItem(val itemId: UUID) : ActivityEvent()
+    class DeleteOfflineItem(val itemId: UUID) : ActivityEvent()
     class CastMessage(val action: String, val args: JSONArray) : ActivityEvent()
     data object RequestBluetoothPermission : ActivityEvent()
     data object OpenSettings : ActivityEvent()

@@ -30,4 +30,10 @@ data class OfflineReadingProgressEntity(
     @ColumnInfo(name = "is_completed") val isCompleted: Boolean = false,
     @ColumnInfo(name = "updated_at") val updatedAt: Long = System.currentTimeMillis(),
     @ColumnInfo(name = "pending_sync") val pendingSync: Boolean = true,
+
+    // Added in MIGRATION_7_8 (non-destructive) to unify Video, Audio, and Books/Comics two-way sync.
+    @ColumnInfo(name = "media_type") val mediaType: String = "Book",
+    @ColumnInfo(name = "position_ticks") val positionTicks: Long = 0L,
+    @ColumnInfo(name = "duration_ticks") val durationTicks: Long = 0L,
+    @ColumnInfo(name = "last_played_utc") val lastPlayedUtc: Long = 0L,
 )

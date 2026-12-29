@@ -13,12 +13,14 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.serialization.json.Json
 import org.jellyfin.mobile.data.dao.DownloadDao
+import org.jellyfin.mobile.data.dao.OfflineHomeSnapshotDao
 import org.jellyfin.mobile.data.dao.OfflineMetadataDao
 import org.jellyfin.mobile.data.dao.OfflineReadingProgressDao
 import org.jellyfin.mobile.data.dao.ServerDao
 import org.jellyfin.mobile.data.dao.UserDao
 import org.jellyfin.mobile.data.entity.DownloadEntity
 import org.jellyfin.mobile.data.entity.DownloadFileEntity
+import org.jellyfin.mobile.data.entity.OfflineHomeSnapshotEntity
 import org.jellyfin.mobile.data.entity.OfflineMetadataEntity
 import org.jellyfin.mobile.data.entity.OfflineReadingProgressEntity
 import org.jellyfin.mobile.data.entity.ServerEntity
@@ -36,8 +38,9 @@ import java.util.UUID
         DownloadFileEntity::class,
         OfflineReadingProgressEntity::class,
         OfflineMetadataEntity::class,
+        OfflineHomeSnapshotEntity::class,
     ],
-    version = 7,
+    version = 8,
     autoMigrations = [
         AutoMigration(from = 2, to = 3),
         AutoMigration(from = 3, to = 4, spec = JellyfinDatabase.MigrateV4::class),
@@ -52,6 +55,7 @@ abstract class JellyfinDatabase : RoomDatabase() {
     abstract val downloadDao: DownloadDao
     abstract val offlineReadingProgressDao: OfflineReadingProgressDao
     abstract val offlineMetadataDao: OfflineMetadataDao
+    abstract val offlineHomeSnapshotDao: OfflineHomeSnapshotDao
 
     companion object {
         /**
@@ -81,6 +85,44 @@ abstract class JellyfinDatabase : RoomDatabase() {
                         `cover_path` TEXT,
                         `updated_at` INTEGER NOT NULL,
                         PRIMARY KEY(`item_id`)
+                    )
+                    """.trimIndent(),
+                )
+            }
+        }
+
+        /**
+         * Non-destructive migration adding exact server library columns to offline_metadata,
+         * unified video/audio progress columns to offline_reading_progress, and the
+         * offline_home_snapshot table for mirroring online My Media names and Home Screen layout.
+         */
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `offline_metadata` ADD COLUMN `library_id` TEXT")
+                db.execSQL("ALTER TABLE `offline_metadata` ADD COLUMN `library_name` TEXT")
+                db.execSQL("ALTER TABLE `offline_metadata` ADD COLUMN `library_collection_type` TEXT")
+                db.execSQL("ALTER TABLE `offline_metadata` ADD COLUMN `library_sort_order` INTEGER")
+                db.execSQL("ALTER TABLE `offline_metadata` ADD COLUMN `premiere_date` TEXT")
+                db.execSQL("ALTER TABLE `offline_metadata` ADD COLUMN `date_added` TEXT")
+                db.execSQL("ALTER TABLE `offline_metadata` ADD COLUMN `tags_json` TEXT NOT NULL DEFAULT '[]'")
+                db.execSQL("ALTER TABLE `offline_metadata` ADD COLUMN `reading_direction` TEXT")
+                db.execSQL("ALTER TABLE `offline_metadata` ADD COLUMN `is_favorite` INTEGER NOT NULL DEFAULT 0")
+
+                db.execSQL("ALTER TABLE `offline_reading_progress` ADD COLUMN `media_type` TEXT NOT NULL DEFAULT 'Book'")
+                db.execSQL("ALTER TABLE `offline_reading_progress` ADD COLUMN `position_ticks` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `offline_reading_progress` ADD COLUMN `duration_ticks` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `offline_reading_progress` ADD COLUMN `last_played_utc` INTEGER NOT NULL DEFAULT 0")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `offline_home_snapshot` (
+                        `server_user_key` TEXT NOT NULL,
+                        `server_id` INTEGER NOT NULL,
+                        `user_id` INTEGER NOT NULL,
+                        `views_json` TEXT NOT NULL,
+                        `sections_json` TEXT NOT NULL,
+                        `updated_at` INTEGER NOT NULL,
+                        PRIMARY KEY(`server_user_key`)
                     )
                     """.trimIndent(),
                 )

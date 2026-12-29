@@ -30,8 +30,10 @@ import org.jellyfin.mobile.bridge.ExternalPlayer
 import org.jellyfin.mobile.bridge.MediaSegments
 import org.jellyfin.mobile.bridge.NativeInterface
 import org.jellyfin.mobile.bridge.NativePlayer
+import org.jellyfin.mobile.data.dao.UserDao
 import org.jellyfin.mobile.data.entity.ServerEntity
 import org.jellyfin.mobile.databinding.FragmentWebviewBinding
+import org.jellyfin.mobile.offline.OfflineMetadataBackfillManager
 import org.jellyfin.mobile.offline.OfflineProgressSyncManager
 import org.jellyfin.mobile.setup.ConnectFragment
 import org.jellyfin.mobile.utils.AndroidVersion
@@ -60,6 +62,8 @@ class WebViewFragment : Fragment(), BackPressInterceptor, JellyfinWebChromeClien
     private lateinit var externalPlayer: ExternalPlayer
     private val mediaSegments: MediaSegments by inject()
     private val offlineProgressSyncManager: OfflineProgressSyncManager by inject()
+    private val offlineMetadataBackfillManager: OfflineMetadataBackfillManager by inject()
+    private val userDao: UserDao by inject()
 
     lateinit var server: ServerEntity
         private set
@@ -107,7 +111,30 @@ class WebViewFragment : Fragment(), BackPressInterceptor, JellyfinWebChromeClien
                 }
                 requestNoBatteryOptimizations(webViewBinding.root)
                 lifecycleScope.launch {
-                    offlineProgressSyncManager.syncPending()
+                    val userEntityId = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        appPreferences.currentUserId?.let { userDao.getServerUser(server.id, it)?.user?.id }
+                    }
+                    if (userEntityId != null) {
+                        val syncResult = offlineProgressSyncManager.syncTwoWay(server.id, userEntityId)
+                        runCatching { offlineMetadataBackfillManager.syncLibraryAndHomeSnapshot(server.id, userEntityId) }
+                        if (syncResult.pushedCount > 0) {
+                            runOnUiThread {
+                                context?.let {
+                                    Toast.makeText(
+                                        it,
+                                        "Synced ${syncResult.pushedCount} item(s)",
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
+                            }
+                            webappFunctionChannel.refreshHome()
+                        }
+                    } else {
+                        val pushed = offlineProgressSyncManager.syncPending()
+                        if (pushed > 0) {
+                            webappFunctionChannel.refreshHome()
+                        }
+                    }
                 }
             }
 
