@@ -36,4 +36,8 @@ data class OfflineReadingProgressEntity(
     @ColumnInfo(name = "position_ticks") val positionTicks: Long = 0L,
     @ColumnInfo(name = "duration_ticks") val durationTicks: Long = 0L,
     @ColumnInfo(name = "last_played_utc") val lastPlayedUtc: Long = 0L,
+
+    // Added in MIGRATION_8_9 (non-destructive) for offline Favorite toggle and visible sync error reporting.
+    @ColumnInfo(name = "is_favorite") val isFavorite: Boolean? = null,
+    @ColumnInfo(name = "sync_error") val syncError: String? = null,
 )

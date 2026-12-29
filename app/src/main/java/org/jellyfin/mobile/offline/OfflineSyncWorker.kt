@@ -9,6 +9,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import org.koin.core.component.KoinComponent
+import org.koin.core.component.get
 import org.koin.core.component.inject
 import timber.log.Timber
 
@@ -25,6 +26,10 @@ class OfflineSyncWorker(
     override suspend fun doWork(): Result {
         return try {
             val pushed = progressSyncManager.syncPending()
+            val settingsDao: org.jellyfin.mobile.data.dao.OfflineSyncedSettingsDao = get()
+            for (s in settingsDao.getPendingSync()) {
+                runCatching { progressSyncManager.syncSettingsTwoWay(s.serverId, s.userId) }
+            }
             Timber.d("OfflineSyncWorker pushed %d pending progress update(s)", pushed)
             Result.success()
         } catch (e: Exception) {

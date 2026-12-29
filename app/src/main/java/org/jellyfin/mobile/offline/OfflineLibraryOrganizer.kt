@@ -41,6 +41,7 @@ data class OfflineItemCard(
     val status: String,
     val sizeBytes: Long = 0L,
     val createdAt: Long = 0L,
+    val lastActivityUtc: Long = 0L,
     val isWatchedOrRead: Boolean = false,
     val hasProgress: Boolean = false,
     val positionTicks: Long = 0L,
@@ -54,6 +55,9 @@ data class OfflineLibraryPayload(
     val myMedia: List<String>,
     val sections: List<CachedHomeSection> = emptyList(),
     val items: List<OfflineItemCard>,
+    val continueWatching: List<OfflineItemCard> = emptyList(),
+    val continueReading: List<OfflineItemCard> = emptyList(),
+    val continueListening: List<OfflineItemCard> = emptyList(),
     val pendingSyncCount: Int,
     val totalBytes: Long,
 )
@@ -61,10 +65,6 @@ data class OfflineLibraryPayload(
 object OfflineLibraryOrganizer {
     private val json = Json { ignoreUnknownKeys = true }
 
-    /**
-     * Fallback category classification ONLY used for legacy downloads whose exact server
-     * library name has not yet been backfilled via OfflineMetadataBackfillManager.
-     */
     fun classifyCategory(item: BaseItemDto): String = when {
         OfflineBookHelper.isOfflineBookItem(item) -> {
             when (OfflineBookHelper.classifyFormat(item)) {
@@ -140,6 +140,63 @@ object OfflineLibraryOrganizer {
         return runCatching { json.decodeFromString<List<CachedHomeSection>>(raw) }.getOrDefault(emptyList())
     }
 
+    /**
+     * Folds Next Up behavior into Continue Watching / Continue Reading / Continue Listening
+     * using ONLY downloaded items (strictly 1 card per series/container; in-progress wins over next-up).
+     */
+    fun buildFoldedContinueRow(downloadedCards: List<OfflineItemCard>, mode: String): List<OfflineItemCard> {
+        val filtered = downloadedCards.filter { card ->
+            val isBook = card.itemType == "BOOK"
+            val isAudio = card.itemType == "AUDIO" || card.itemType == "AUDIOBOOK"
+            when (mode) {
+                "reading" -> isBook
+                "listening" -> isAudio
+                else -> !isBook && !isAudio
+            }
+        }
+
+        val result = mutableListOf<Pair<OfflineItemCard, Long>>()
+        val seenKeys = mutableSetOf<String>()
+
+        val grouped = filtered.groupBy { card ->
+            when {
+                !card.seriesName.isNullOrBlank() -> "series:${card.seriesName.trim().lowercase(Locale.ROOT)}"
+                !card.albumName.isNullOrBlank() && mode == "listening" -> "album:${card.albumName.trim().lowercase(Locale.ROOT)}"
+                else -> "item:${card.id}"
+            }
+        }
+
+        for ((key, groupItems) in grouped) {
+            val ordered = groupItems.sortedWith(NaturalOrderComparator::compareItems)
+
+            val inProgress = ordered
+                .filter { it.hasProgress && !it.isWatchedOrRead }
+                .maxByOrNull { it.lastActivityUtc }
+
+            if (inProgress != null && seenKeys.add(key)) {
+                result.add(inProgress to inProgress.lastActivityUtc)
+                continue
+            }
+
+            if (ordered.size > 1) {
+                val lastFinished = ordered
+                    .filter { it.isWatchedOrRead }
+                    .maxByOrNull { it.lastActivityUtc }
+                if (lastFinished != null && seenKeys.add(key)) {
+                    val idx = ordered.indexOfFirst { it.id == lastFinished.id }
+                    val nextItem = ordered.drop(idx + 1).firstOrNull { !it.isWatchedOrRead }
+                    if (nextItem != null) {
+                        result.add(nextItem to lastFinished.lastActivityUtc)
+                    }
+                }
+            }
+        }
+
+        return result
+            .sortedByDescending { it.second }
+            .map { it.first }
+    }
+
     fun buildPayload(
         downloads: List<DownloadEntity>,
         metadataById: Map<UUID, OfflineMetadataEntity>,
@@ -156,13 +213,14 @@ object OfflineLibraryOrganizer {
             val meta = metadataById[download.itemId]
             val progress = progressById[download.itemId]
 
-            // ALWAYS prefer the exact online server library name (e.g., "Manga") over fallback guessing!
             val exactCategory = meta?.libraryName?.takeIf { it.isNotBlank() }
                 ?: meta?.libraryCategory?.takeIf { it.isNotBlank() }
                 ?: classifyCategory(download.item)
 
             val isBookLike = OfflineBookHelper.isOfflineBookItem(download.item)
-            val isCompleted = progress?.isCompleted == true || download.item.userData?.played == true
+            val isCompleted = progress?.isCompleted ?: (download.item.userData?.played == true)
+            val isFavorite = progress?.isFavorite ?: meta?.isFavorite ?: (download.item.userData?.isFavorite == true)
+
             val effectiveTicks = when {
                 progress != null && progress.positionTicks > 0L -> progress.positionTicks
                 progress != null && progress.pageIndex > 0 -> progress.pageIndex * OfflineProgressPolicy.BOOK_PAGE_TICKS_FACTOR
@@ -210,11 +268,12 @@ object OfflineLibraryOrganizer {
                 premiereDate = meta?.premiereDate ?: download.item.premiereDate?.toString(),
                 dateAdded = meta?.dateAdded ?: download.item.dateCreated?.toString(),
                 readingDirection = meta?.readingDirection,
-                isFavorite = meta?.isFavorite ?: (download.item.userData?.isFavorite == true),
+                isFavorite = isFavorite,
                 coverUrl = coverUrlByDownloadId[download.id] ?: meta?.coverPath,
                 status = download.status.name,
                 sizeBytes = sizeByDownloadId[download.id] ?: 0L,
                 createdAt = download.createdAt,
+                lastActivityUtc = maxOf(progress?.lastPlayedUtc ?: 0L, progress?.updatedAt ?: 0L),
                 isWatchedOrRead = isCompleted,
                 hasProgress = hasPartialProgress,
                 positionTicks = effectiveTicks,
@@ -222,12 +281,10 @@ object OfflineLibraryOrganizer {
                 progressLabel = progressLabel,
                 pendingSync = progress?.pendingSync == true,
             )
-        }
+        }.sortedWith(NaturalOrderComparator::compareItems)
 
         val downloadedCards = cards.filter { it.status == DownloadStatus.DOWNLOADED.name }
 
-        // Build My Media bar using ONLY libraries that actually have downloaded items,
-        // respecting exact server order and hiding folders marked hidden in HomeLayout snapshot.
         val visiblePresent = downloadedCards
             .filter { card ->
                 val normLibId = card.libraryId?.replace("-", "")?.lowercase()
@@ -244,12 +301,16 @@ object OfflineLibraryOrganizer {
             ),
         )
 
-        val cachedSections = decodeSections(homeSnapshot?.sectionsJson).filter { it.enabled }
+        val cachedSections = decodeSections(homeSnapshot?.sectionsJson)
+            .filter { it.enabled && !it.kind.equals("NextUp", ignoreCase = true) }
 
         return OfflineLibraryPayload(
             myMedia = myMedia,
             sections = cachedSections,
             items = cards,
+            continueWatching = buildFoldedContinueRow(downloadedCards, "watching"),
+            continueReading = buildFoldedContinueRow(downloadedCards, "reading"),
+            continueListening = buildFoldedContinueRow(downloadedCards, "listening"),
             pendingSyncCount = progressById.values.count { it.pendingSync },
             totalBytes = sizeByDownloadId.values.sum(),
         )

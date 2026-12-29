@@ -67,15 +67,25 @@
             margin: 24
         };
         try {
-            return Object.assign(defaults, JSON.parse(localStorage.getItem(PREFS_KEY) || '{}'));
+            const localPrefs = JSON.parse(localStorage.getItem(PREFS_KEY) || '{}');
+            const syncedPrefs = (bridge && bridge.getSyncedReaderPrefs)
+                ? JSON.parse(bridge.getSyncedReaderPrefs() || '{}')
+                : {};
+            return Object.assign(defaults, localPrefs, syncedPrefs);
         } catch (_) {
             return defaults;
         }
     }
 
     function savePrefs() {
+        const serialized = JSON.stringify(state.prefs);
         try {
-            localStorage.setItem(PREFS_KEY, JSON.stringify(state.prefs));
+            localStorage.setItem(PREFS_KEY, serialized);
+        } catch (_) {}
+        try {
+            if (bridge && bridge.saveSyncedReaderPrefs) {
+                bridge.saveSyncedReaderPrefs(serialized);
+            }
         } catch (_) {}
     }
 

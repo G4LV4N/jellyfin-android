@@ -16,6 +16,7 @@ import org.jellyfin.mobile.data.dao.DownloadDao
 import org.jellyfin.mobile.data.dao.OfflineHomeSnapshotDao
 import org.jellyfin.mobile.data.dao.OfflineMetadataDao
 import org.jellyfin.mobile.data.dao.OfflineReadingProgressDao
+import org.jellyfin.mobile.data.dao.OfflineSyncedSettingsDao
 import org.jellyfin.mobile.data.dao.ServerDao
 import org.jellyfin.mobile.data.dao.UserDao
 import org.jellyfin.mobile.data.entity.DownloadEntity
@@ -23,6 +24,7 @@ import org.jellyfin.mobile.data.entity.DownloadFileEntity
 import org.jellyfin.mobile.data.entity.OfflineHomeSnapshotEntity
 import org.jellyfin.mobile.data.entity.OfflineMetadataEntity
 import org.jellyfin.mobile.data.entity.OfflineReadingProgressEntity
+import org.jellyfin.mobile.data.entity.OfflineSyncedSettingsEntity
 import org.jellyfin.mobile.data.entity.ServerEntity
 import org.jellyfin.mobile.data.entity.UserEntity
 import org.jellyfin.sdk.model.api.BaseItemDto
@@ -39,8 +41,9 @@ import java.util.UUID
         OfflineReadingProgressEntity::class,
         OfflineMetadataEntity::class,
         OfflineHomeSnapshotEntity::class,
+        OfflineSyncedSettingsEntity::class,
     ],
-    version = 8,
+    version = 9,
     autoMigrations = [
         AutoMigration(from = 2, to = 3),
         AutoMigration(from = 3, to = 4, spec = JellyfinDatabase.MigrateV4::class),
@@ -56,6 +59,7 @@ abstract class JellyfinDatabase : RoomDatabase() {
     abstract val offlineReadingProgressDao: OfflineReadingProgressDao
     abstract val offlineMetadataDao: OfflineMetadataDao
     abstract val offlineHomeSnapshotDao: OfflineHomeSnapshotDao
+    abstract val offlineSyncedSettingsDao: OfflineSyncedSettingsDao
 
     companion object {
         /**
@@ -122,6 +126,31 @@ abstract class JellyfinDatabase : RoomDatabase() {
                         `views_json` TEXT NOT NULL,
                         `sections_json` TEXT NOT NULL,
                         `updated_at` INTEGER NOT NULL,
+                        PRIMARY KEY(`server_user_key`)
+                    )
+                    """.trimIndent(),
+                )
+            }
+        }
+
+        /**
+         * Non-destructive migration adding offline Favorite + sync_error columns and the
+         * offline_synced_settings table for two-way portable settings sync.
+         */
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `offline_reading_progress` ADD COLUMN `is_favorite` INTEGER")
+                db.execSQL("ALTER TABLE `offline_reading_progress` ADD COLUMN `sync_error` TEXT")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `offline_synced_settings` (
+                        `server_user_key` TEXT NOT NULL,
+                        `server_id` INTEGER NOT NULL,
+                        `user_id` INTEGER NOT NULL,
+                        `settings_json` TEXT NOT NULL,
+                        `updated_at_utc` INTEGER NOT NULL,
+                        `pending_sync` INTEGER NOT NULL,
                         PRIMARY KEY(`server_user_key`)
                     )
                     """.trimIndent(),

@@ -23,6 +23,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import org.jellyfin.mobile.app.StorageManager
 import org.jellyfin.mobile.data.dao.DownloadDao
 import org.jellyfin.mobile.data.dao.OfflineHomeSnapshotDao
@@ -49,6 +54,7 @@ class OfflineModeFragment : Fragment(), BackPressInterceptor {
     private val metadataDao: OfflineMetadataDao by inject()
     private val snapshotDao: OfflineHomeSnapshotDao by inject()
     private val progressDao: OfflineReadingProgressDao by inject()
+    private val progressSyncManager: OfflineProgressSyncManager by inject()
     private val downloadManager: DownloadManager by inject()
     private val storageManager: StorageManager by inject()
     private val offlineBookStorage: OfflineBookStorage by inject()
@@ -133,6 +139,9 @@ class OfflineModeFragment : Fragment(), BackPressInterceptor {
     }
 
     private fun exitOfflineMode() {
+        lifecycleScope.launch(Dispatchers.IO) {
+            runCatching { progressSyncManager.syncPending() }
+        }
         webappFunctionChannel.refreshHome()
         if (isAdded && !parentFragmentManager.isStateSaved) {
             parentFragmentManager.popBackStackImmediate()
@@ -190,6 +199,90 @@ class OfflineModeFragment : Fragment(), BackPressInterceptor {
                 launch(Dispatchers.Main) {
                     downloadsViewModel.openDownload(target)
                 }
+            }
+        }
+
+        @JavascriptInterface
+        fun openItemFromBeginning(itemIdStr: String) {
+            val itemId = runCatching { UUID.fromString(itemIdStr) }.getOrNull() ?: return
+            lifecycleScope.launch(Dispatchers.IO) {
+                val all = downloadDao.getAllDownloadsWithFiles().first()
+                val target = all.firstOrNull { it.download.itemId == itemId }?.download ?: return@launch
+                progressSyncManager.markPlayed(target.itemId, target.serverId, target.userId, target.item.mediaType.name, played = false)
+                launch(Dispatchers.Main) {
+                    downloadsViewModel.openDownload(target)
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun setItemPlayed(itemIdStr: String, played: Boolean) {
+            val itemId = runCatching { UUID.fromString(itemIdStr) }.getOrNull() ?: return
+            lifecycleScope.launch(Dispatchers.IO) {
+                val target = downloadDao.getDownloadByItemId(itemId) ?: return@launch
+                progressSyncManager.markPlayed(target.itemId, target.serverId, target.userId, target.item.mediaType.name, played)
+            }
+        }
+
+        @JavascriptInterface
+        fun setItemsPlayed(itemIdsJson: String, played: Boolean) {
+            lifecycleScope.launch(Dispatchers.IO) {
+                val ids = runCatching {
+                    Json.parseToJsonElement(itemIdsJson).jsonArray.mapNotNull {
+                        runCatching { UUID.fromString(it.jsonPrimitive.content) }.getOrNull()
+                    }
+                }.getOrDefault(emptyList())
+                for (id in ids) {
+                    val target = downloadDao.getDownloadByItemId(id) ?: continue
+                    progressSyncManager.markPlayed(target.itemId, target.serverId, target.userId, target.item.mediaType.name, played)
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun setItemFavorite(itemIdStr: String, isFavorite: Boolean) {
+            val itemId = runCatching { UUID.fromString(itemIdStr) }.getOrNull() ?: return
+            lifecycleScope.launch(Dispatchers.IO) {
+                val target = downloadDao.getDownloadByItemId(itemId) ?: return@launch
+                progressSyncManager.setFavorite(target.itemId, target.serverId, target.userId, target.item.mediaType.name, isFavorite)
+            }
+        }
+
+        @JavascriptInterface
+        fun getSyncStatusJson(): String = runBlocking(Dispatchers.IO) {
+            val pending = progressSyncManager.getPendingCount()
+            buildJsonObject {
+                put("pendingCount", pending)
+                put("lastSyncedAtUtc", progressSyncManager.lastSyncedAtUtc)
+                put("lastError", progressSyncManager.lastSyncError ?: "")
+            }.toString()
+        }
+
+        @JavascriptInterface
+        fun syncNow() {
+            lifecycleScope.launch(Dispatchers.IO) {
+                val firstDownload = downloadDao.getAllDownloads().first().firstOrNull()
+                if (firstDownload != null) {
+                    progressSyncManager.syncTwoWay(firstDownload.serverId, firstDownload.userId)
+                } else {
+                    progressSyncManager.syncPending()
+                }
+                launch(Dispatchers.Main) {
+                    webView?.evaluateJavascript("window.__offlineModeRefresh && window.__offlineModeRefresh();", null)
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun getSyncedSettingsJson(): String = runBlocking(Dispatchers.IO) {
+            progressSyncManager.getSyncedSettingsJson()
+        }
+
+        @JavascriptInterface
+        fun saveSyncedSettings(settingsJson: String) {
+            lifecycleScope.launch(Dispatchers.IO) {
+                val firstDownload = downloadDao.getAllDownloads().first().firstOrNull() ?: return@launch
+                progressSyncManager.saveSyncedSettings(firstDownload.serverId, firstDownload.userId, settingsJson)
             }
         }
 

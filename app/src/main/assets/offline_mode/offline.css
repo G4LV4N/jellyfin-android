@@ -236,12 +236,100 @@ body {
     position: absolute;
     top: 6px;
     right: 6px;
+    min-width: 22px;
     font-size: 10px;
     font-weight: 700;
-    padding: 2px 6px;
-    border-radius: 6px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    text-align: center;
+    padding: 2px 7px;
+    border-radius: 999px;
     background: rgba(0, 164, 220, 0.92);
     color: #fff;
+}
+
+.jf-badge.fav {
+    right: auto;
+    left: 6px;
+    background: rgba(217, 56, 58, 0.92);
+}
+
+.jf-card-top-row {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 4px;
+}
+
+.jf-card-menu-btn {
+    border: none;
+    background: transparent;
+    color: var(--jf-muted);
+    font-size: 17px;
+    line-height: 1;
+    padding: 2px 4px;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+
+.jf-modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    background: rgba(0, 0, 0, 0.72);
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+}
+
+.jf-modal {
+    width: 100%;
+    max-width: 520px;
+    background: #1c1c1c;
+    border: 1px solid var(--jf-border);
+    border-radius: 14px 14px 0 0;
+    padding: 16px;
+    max-height: 82vh;
+    overflow-y: auto;
+}
+
+.jf-modal-title {
+    margin: 0 0 6px;
+    font-size: 17px;
+    font-weight: 700;
+}
+
+.jf-modal-summary {
+    color: var(--jf-muted);
+    font-size: 13px;
+    margin-bottom: 12px;
+}
+
+.jf-modal-btn {
+    width: 100%;
+    text-align: left;
+    border: 1px solid var(--jf-border);
+    border-radius: 8px;
+    padding: 11px 12px;
+    margin-bottom: 8px;
+    background: var(--jf-surface);
+    color: var(--jf-text);
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.jf-modal-btn.danger {
+    color: #ff6b6b;
+}
+
+.jf-sort-select {
+    background: var(--jf-surface);
+    color: var(--jf-text);
+    border: 1px solid var(--jf-border);
+    border-radius: 8px;
+    padding: 6px 10px;
+    font-size: 12px;
 }
 
 .jf-badge.done {

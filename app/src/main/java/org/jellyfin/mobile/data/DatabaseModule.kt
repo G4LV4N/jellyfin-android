@@ -7,7 +7,11 @@ import org.koin.dsl.module
 val databaseModule = module {
     single {
         Room.databaseBuilder(androidApplication(), JellyfinDatabase::class.java, "jellyfin")
-            .addMigrations(JellyfinDatabase.MIGRATION_6_7, JellyfinDatabase.MIGRATION_7_8)
+            .addMigrations(
+                JellyfinDatabase.MIGRATION_6_7,
+                JellyfinDatabase.MIGRATION_7_8,
+                JellyfinDatabase.MIGRATION_8_9,
+            )
             .fallbackToDestructiveMigrationFrom(true, 1)
             .fallbackToDestructiveMigrationOnDowngrade(true)
             .build()
@@ -18,4 +22,5 @@ val databaseModule = module {
     single { get<JellyfinDatabase>().offlineReadingProgressDao }
     single { get<JellyfinDatabase>().offlineMetadataDao }
     single { get<JellyfinDatabase>().offlineHomeSnapshotDao }
+    single { get<JellyfinDatabase>().offlineSyncedSettingsDao }
 }

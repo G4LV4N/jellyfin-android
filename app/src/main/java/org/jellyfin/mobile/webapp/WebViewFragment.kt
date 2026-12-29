@@ -110,32 +110,7 @@ class WebViewFragment : Fragment(), BackPressInterceptor, JellyfinWebChromeClien
                     webView.fadeIn()
                 }
                 requestNoBatteryOptimizations(webViewBinding.root)
-                lifecycleScope.launch {
-                    val userEntityId = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                        appPreferences.currentUserId?.let { userDao.getServerUser(server.id, it)?.user?.id }
-                    }
-                    if (userEntityId != null) {
-                        val syncResult = offlineProgressSyncManager.syncTwoWay(server.id, userEntityId)
-                        runCatching { offlineMetadataBackfillManager.syncLibraryAndHomeSnapshot(server.id, userEntityId) }
-                        if (syncResult.pushedCount > 0) {
-                            runOnUiThread {
-                                context?.let {
-                                    Toast.makeText(
-                                        it,
-                                        "Synced ${syncResult.pushedCount} item(s)",
-                                        Toast.LENGTH_SHORT,
-                                    ).show()
-                                }
-                            }
-                            webappFunctionChannel.refreshHome()
-                        }
-                    } else {
-                        val pushed = offlineProgressSyncManager.syncPending()
-                        if (pushed > 0) {
-                            webappFunctionChannel.refreshHome()
-                        }
-                    }
-                }
+                triggerOnlineSync(showToast = true)
             }
 
             override fun onErrorReceived() {
@@ -196,6 +171,51 @@ class WebViewFragment : Fragment(), BackPressInterceptor, JellyfinWebChromeClien
         lifecycleScope.launch {
             for (function in webappFunctionChannel) {
                 webView.evaluateJavascript(function, null)
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (connected) {
+            triggerOnlineSync(showToast = true)
+        }
+    }
+
+    private fun triggerOnlineSync(showToast: Boolean) {
+        lifecycleScope.launch {
+            val userEntityId = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                appPreferences.currentUserId?.let { userDao.getServerUser(server.id, it)?.user?.id }
+                    ?: userDao.getAllForServer(server.id).firstOrNull()?.id
+            }
+            if (userEntityId != null) {
+                val syncResult = offlineProgressSyncManager.syncTwoWay(server.id, userEntityId)
+                runCatching { offlineMetadataBackfillManager.syncLibraryAndHomeSnapshot(server.id, userEntityId) }
+                if (syncResult.pushedCount > 0) {
+                    if (showToast) {
+                        runOnUiThread {
+                            context?.let {
+                                Toast.makeText(
+                                    it,
+                                    "Synced ${syncResult.pushedCount} item(s)",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                        }
+                    }
+                    webappFunctionChannel.refreshHome()
+                } else if (syncResult.error != null && showToast) {
+                    runOnUiThread {
+                        context?.let {
+                            Toast.makeText(it, "Sync issue: ${syncResult.error}", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
+            } else {
+                val pushed = offlineProgressSyncManager.syncPending()
+                if (pushed > 0) {
+                    webappFunctionChannel.refreshHome()
+                }
             }
         }
     }

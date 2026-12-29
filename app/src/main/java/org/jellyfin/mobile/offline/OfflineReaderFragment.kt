@@ -181,6 +181,22 @@ class OfflineReaderFragment : Fragment(), BackPressInterceptor {
         }
 
         @JavascriptInterface
+        fun getSyncedReaderPrefs(): String = try {
+            kotlinx.coroutines.runBlocking {
+                progressSyncManager.getSyncedSettingsJson(serverId, userId)
+            }
+        } catch (_: Exception) {
+            "{}"
+        }
+
+        @JavascriptInterface
+        fun saveSyncedReaderPrefs(json: String) {
+            lifecycleScope.launch {
+                progressSyncManager.saveSyncedSettings(serverId, userId, json)
+            }
+        }
+
+        @JavascriptInterface
         fun closeReader() {
             activity?.runOnUiThread {
                 this@OfflineReaderFragment.closeReader()
